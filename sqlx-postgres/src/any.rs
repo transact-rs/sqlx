@@ -39,6 +39,10 @@ impl AnyConnectionBackend for PgConnection {
         Connection::ping(self).boxed()
     }
 
+    fn on_pool_release(&mut self) -> BoxFuture<'_, sqlx_core::Result<()>> {
+        Connection::on_pool_release(self).boxed()
+    }
+
     fn begin(&mut self, statement: Option<SqlStr>) -> BoxFuture<'_, sqlx_core::Result<()>> {
         PgTransactionManager::begin(self, statement).boxed()
     }

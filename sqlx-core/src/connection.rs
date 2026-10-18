@@ -45,6 +45,15 @@ pub trait Connection: Send {
     /// Checks if a connection to the database is still valid.
     fn ping(&mut self) -> impl Future<Output = Result<(), Error>> + Send + '_;
 
+    /// Prepare this connection to be reused by the pool, flushing any pending protocol work.
+    ///
+    /// The pool reuses the connection on success and discards it on error.
+    /// By default, this calls [`Self::ping()`].
+    #[doc(hidden)]
+    fn on_pool_release(&mut self) -> impl Future<Output = Result<(), Error>> + Send + '_ {
+        self.ping()
+    }
+
     /// Begin a new transaction or establish a savepoint within the active transaction.
     ///
     /// Returns a [`Transaction`] for controlling and tracking the new transaction.

@@ -117,7 +117,7 @@ impl PgConnection {
     }
 
     #[inline(always)]
-    fn handle_ready_for_query(&mut self, message: ReceivedMessage) -> Result<(), Error> {
+    pub(crate) fn handle_ready_for_query(&mut self, message: ReceivedMessage) -> Result<(), Error> {
         self.inner.pending_ready_for_query_count = self
             .inner
             .pending_ready_for_query_count
@@ -210,6 +210,21 @@ impl Connection for PgConnection {
         // The simplest call-and-response that's possible.
         self.write_sync();
         self.wait_until_ready().await
+    }
+
+    async fn on_pool_release(&mut self) -> Result<(), Error> {
+        // A sequence that expects a reply counts its ReadyForQuery before flushing.
+        // With no buffered writes or pending replies, the last ReadyForQuery tells us
+        // whether the server is still in a transaction block.
+        if self.inner.pending_ready_for_query_count == 0
+            && self.inner.stream.write_buffer().is_empty()
+            && self.inner.transaction_depth == 0
+            && matches!(self.inner.transaction_status, TransactionStatus::Idle)
+        {
+            return Ok(());
+        }
+
+        self.ping().await
     }
 
     fn begin(

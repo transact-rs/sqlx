@@ -108,6 +108,10 @@ impl Connection for AnyConnection {
         self.backend.ping()
     }
 
+    fn on_pool_release(&mut self) -> impl Future<Output = Result<(), Error>> + Send + '_ {
+        self.backend.on_pool_release()
+    }
+
     fn begin(
         &mut self,
     ) -> impl Future<Output = Result<Transaction<'_, Self::Database>, Error>> + Send + '_

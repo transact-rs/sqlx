@@ -25,6 +25,15 @@ pub trait AnyConnectionBackend: std::any::Any + Debug + Send + 'static {
     /// Checks if a connection to the database is still valid.
     fn ping(&mut self) -> BoxFuture<'_, crate::Result<()>>;
 
+    /// Prepare this connection to be reused by the pool, flushing any pending protocol work.
+    ///
+    /// The pool reuses the connection on success and discards it on error.
+    /// By default, this calls [`Self::ping()`].
+    #[doc(hidden)]
+    fn on_pool_release(&mut self) -> BoxFuture<'_, crate::Result<()>> {
+        self.ping()
+    }
+
     /// Begin a new transaction or establish a savepoint within the active transaction.
     ///
     /// If this is a new transaction, `statement` may be used instead of the
