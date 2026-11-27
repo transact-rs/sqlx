@@ -220,7 +220,14 @@ digest = { version = "0.11.2", default-features = false, features = ["alloc"] }
 hkdf = { version = "0.13.0" }
 hmac = { version = "0.13.0", default-features = false }
 md-5 = { version = "0.11.0", default-features = false }
-openssl = { version = "0.10", default-features = false }
+# 0.10.68 is the first release whose openssl-sys requirement (^0.9.104) is
+# compatible with the openssl-sys floor below.
+openssl = { version = "0.10.68", default-features = false }
+# Same-version companion to `openssl` above for the EVP_KDF provider API
+# (see sqlx-postgres's own comment); resolves to the same openssl-sys
+# instance, no second libcrypto binding. 0.9.104 is the first version
+# exposing the OSSL_PARAM/EVP_KDF bindings the advisory-lock HKDF needs.
+openssl-sys = { version = "0.9.104", default-features = false }
 rsa = { version = "0.10.0" }
 rand = { version = "0.10.1", features = ["thread_rng"], default-features = false }
 sha1 = { version = "0.11.0", default-features = false }
