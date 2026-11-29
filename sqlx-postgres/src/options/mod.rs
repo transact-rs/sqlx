@@ -444,7 +444,7 @@ impl PgConnectOptions {
     /// so it makes little sense to write code that depends on it at this point.
     ///
     /// If you want to use the global `CryptoProvider`, you can set it yourself:
-    /// ```rust
+    /// ```rust,no_run
     /// use sqlx::postgres::PgConnectOptions;
     ///
     /// let opts = PgConnectOptions::new()
