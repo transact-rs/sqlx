@@ -81,6 +81,9 @@ serde_json = { version = "1.0.142", optional = true, features = ["raw_value"] }
 [dependencies.sqlx-core]
 workspace = true
 
+[dev-dependencies]
+rustls-graviola.workspace = true
+
 [dev-dependencies.sqlx]
 # FIXME: https://github.com/rust-lang/cargo/issues/15622
 # workspace = true

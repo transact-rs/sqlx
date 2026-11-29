@@ -235,6 +235,9 @@ rand = { version = "0.10.1", features = ["thread_rng"], default-features = false
 sha1 = { version = "0.11.0", default-features = false }
 sha2 = { version = "0.11.0", default-features = false }
 
+# Note: only meant to be used in `dev-dependencies`
+rustls-graviola = "0.4.0"
+
 # Runtimes
 [workspace.dependencies.async-global-executor]
 version = "3.1"
@@ -288,7 +291,7 @@ libsqlite3-sys = { version = "0.37.0" }
 
 rand.workspace = true
 
-rustls-graviola = "0.4.0"
+rustls-graviola.workspace = true
 
 # If this is an unconditional dev-dependency then Cargo will *always* try to build `libsqlite3-sys`,
 # even when SQLite isn't the intended test target, and fail if the build environment is not set up for compiling C code.

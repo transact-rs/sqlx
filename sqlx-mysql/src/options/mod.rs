@@ -381,13 +381,14 @@ impl MySqlConnectOptions {
     /// so it makes little sense to write code that depends on it at this point.
     ///
     /// If you want to use the global `CryptoProvider`, you can set it yourself:
-    /// ```rust
+    /// ```rust,no_run
     /// use sqlx::mysql::MySqlConnectOptions;
     ///
     /// let opts = MySqlConnectOptions::new()
     ///     .rustls_crypto_provider(
     ///         rustls::crypto::CryptoProvider::get_default()
     ///             .expect("a RusTLS CryptoProvider must be set")
+    ///             .clone()
     ///     );
     /// ```
     ///

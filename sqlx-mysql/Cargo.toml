@@ -70,5 +70,7 @@ serde = { version = "1.0.219", optional = true }
 # FIXME: https://github.com/rust-lang/cargo/issues/15622
 sqlx = { path = "..", default-features = false, features = ["mysql"] }
 
+rustls-graviola.workspace = true
+
 [lints]
 workspace = true

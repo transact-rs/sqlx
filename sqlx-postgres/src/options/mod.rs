@@ -451,6 +451,7 @@ impl PgConnectOptions {
     ///     .rustls_crypto_provider(
     ///         rustls::crypto::CryptoProvider::get_default()
     ///             .expect("a RusTLS CryptoProvider must be set")
+    ///             .clone()
     ///     );
     /// ```
     ///
