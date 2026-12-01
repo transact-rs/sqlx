@@ -10,10 +10,26 @@ repository.workspace = true
 rust-version.workspace = true
 
 [features]
+# The RustCrypto backend is the default (upstream behavior unchanged: md-5
+# was previously a non-optional dependency); `openssl`, when enabled, takes
+# precedence over it.
+default = ["md5-rust-crypto"]
 any = ["sqlx-core/any"]
 json = ["dep:serde", "dep:serde_json", "sqlx-core/json"]
 migrate = ["sqlx-core/migrate", "dep:crc"]
 offline = ["json", "sqlx-core/offline", "smallvec/serde"]
+
+# Route the legacy `md5` password-authentication method (PasswordMessage's
+# `Password::Md5` variant, see src/message/password.rs) through system
+# OpenSSL instead of the RustCrypto `md-5` crate, for environments that
+# require all cryptographic operations to go through a FIPS-certifiable
+# OpenSSL build. Does not affect SCRAM-SHA-256 (the modern method, backed
+# by `hmac`/`sha2`, neither of which is affected by this).
+openssl = ["dep:openssl"]
+# The RustCrypto backend of the same code path, on by default (see above):
+# only useful to name explicitly when re-enabling it alongside a build that
+# turns the default off.
+md5-rust-crypto = ["dep:md-5"]
 
 # Type Integration features
 bigdecimal = ["dep:bigdecimal", "dep:num-bigint", "sqlx-core/bigdecimal"]
@@ -36,7 +52,8 @@ futures-util = { version = "0.3.32", default-features = false, features = ["allo
 crc = { workspace = true, optional = true }
 hkdf = { workspace = true }
 hmac = { workspace = true }
-md-5 = { workspace = true }
+md-5 = { workspace = true, optional = true }
+openssl = { workspace = true, optional = true }
 rand = { workspace = true }
 sha2 = { workspace = true }
 
