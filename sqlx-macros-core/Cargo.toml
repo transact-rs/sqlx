@@ -9,7 +9,34 @@ repository.workspace = true
 rust-version.workspace = true
 
 [features]
-default = []
+# The RustCrypto backend is the default (upstream behavior unchanged: sha2
+# was previously a non-optional dependency); `openssl`, when enabled, takes
+# precedence over it.
+default = ["digest-rust-crypto"]
+
+# Routes the query-data cache fingerprint (query/data.rs, computed at
+# macro-expansion time, never shipped) through system OpenSSL instead of
+# the RustCrypto `sha2` crate, for environments that require all
+# cryptographic operations -- including build-time-only ones a FIPS
+# scanner's dependency-graph check still inspects -- to go through a
+# FIPS-certifiable OpenSSL build. `digest-rust-crypto` is the RustCrypto
+# backend, on by default (see above).
+# Also forwards to sqlx-core's own instance of these features, keeping
+# the backends in lockstep for the migration-checksum computation inside
+# the `migrate!` macro's expansion (sqlx-core's `migrate` implies its own
+# backend, but this holds even for a consumer mixing features across the
+# two crates). Also forwards to
+# sqlx-postgres (SCRAM-SHA-256 and the advisory-lock key derivation),
+# needed when `query!`/`query_as!` connect to a live Postgres database at
+# macro-expansion time (not needed in `offline`/`sqlx-toml`-cached mode,
+# but this crate can't tell which mode a consumer will actually use).
+openssl = ["dep:openssl", "sqlx-core/openssl", "sqlx-postgres?/openssl"]
+digest-rust-crypto = [
+    "dep:sha2",
+    "sqlx-core/digest-rust-crypto",
+    "sqlx-postgres?/scram-rust-crypto",
+    "sqlx-postgres?/advisory-lock-rust-crypto",
+]
 
 # for conditional compilation
 _rt-async-global-executor = ["async-global-executor", "sqlx-core/_rt-async-global-executor"]
@@ -74,9 +101,10 @@ hex = { version = "0.4.3" }
 heck = { version = "0.5" }
 either = "1.6.1"
 proc-macro2 = { version = "1.0.83", default-features = false }
+openssl = { version = "0.10", optional = true }
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = { version = "1.0.142" }
-sha2 = { workspace = true }
+sha2 = { workspace = true, optional = true }
 syn = { version = "2.0.87", default-features = false, features = ["full", "derive", "parsing", "printing", "clone-impls"] }
 quote = { version = "1.0.35", default-features = false }
 url = { version = "2.2.2" }
