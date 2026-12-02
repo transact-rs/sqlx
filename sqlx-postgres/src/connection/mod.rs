@@ -59,8 +59,8 @@ pub struct PgConnectionInner {
     // in PostgreSQL, the statement is prepared to a user-supplied identifier
     next_statement_id: StatementId,
 
-    // cache statement by query string to the id and columns
-    cache_statement: StatementCache<(StatementId, Arc<PgStatementMetadata>)>,
+    // cache statement by query string to the id, columns, and the parameter types it was prepared with
+    cache_statement: StatementCache<(StatementId, Arc<PgStatementMetadata>, Box<[PgTypeInfo]>)>,
 
     // cache user-defined types by id <-> info
     cache_type_info: HashMap<Oid, PgTypeInfo>,
@@ -154,7 +154,7 @@ impl PgConnection {
     ) -> Result<(), Error> {
         self.wait_until_ready().await?;
 
-        let Some((statement_id, _)) = self.inner.cache_statement.remove(sql) else {
+        let Some((statement_id, ..)) = self.inner.cache_statement.remove(sql) else {
             return Ok(());
         };
 
@@ -239,7 +239,7 @@ impl Connection for PgConnection {
 
         self.wait_until_ready().await?;
 
-        while let Some((id, _)) = self.inner.cache_statement.remove_lru() {
+        while let Some((id, ..)) = self.inner.cache_statement.remove_lru() {
             self.inner.stream.write_msg(Close::Statement(id))?;
             cleared += 1;
         }
