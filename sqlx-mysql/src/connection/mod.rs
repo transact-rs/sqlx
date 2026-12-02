@@ -45,8 +45,8 @@ pub(crate) struct MySqlConnectionInner {
     pub(crate) transaction_depth: usize,
     status_flags: Status,
 
-    // cache by query string to the statement id and metadata
-    cache_statement: StatementCache<(u32, MySqlStatementMetadata)>,
+    // cache by query string to the statement id, metadata, and the parameter types it was first executed with
+    cache_statement: StatementCache<(u32, MySqlStatementMetadata, Option<Vec<u8>>)>,
 
     log_settings: LogSettings,
 }
@@ -100,7 +100,7 @@ impl Connection for MySqlConnection {
     }
 
     async fn clear_cached_statements(&mut self) -> Result<(), Error> {
-        while let Some((statement_id, _)) = self.inner.cache_statement.remove_lru() {
+        while let Some((statement_id, ..)) = self.inner.cache_statement.remove_lru() {
             self.inner
                 .stream
                 .send_packet(StmtClose {
