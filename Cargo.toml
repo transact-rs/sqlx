@@ -195,6 +195,7 @@ base64 = { version = "0.22.1", default-features = false, features = ["alloc"] }
 cfg-if = "1.0.0"
 dotenvy = { version = "0.15.7", default-features = false }
 thiserror = { version = "2.0.18", default-features = false, features = ["std"] }
+tracing = { version = "0.1.37", default-features = false, features = ["std", "log"] }
 
 # Cryptography
 crc = { version = "3.0.0" }
