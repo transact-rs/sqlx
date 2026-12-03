@@ -68,10 +68,38 @@ pub struct TlsConfig<'a> {
     pub client_cert_path: Option<&'a CertificateInput>,
     pub client_key_path: Option<&'a CertificateInput>,
 
-    pub include_root_bundle: bool,
+    pub include_builtin_roots: Option<bool>,
 
     #[cfg(feature = "_tls-rustls")]
     pub rustls_crypto_provider: Option<&'a Arc<rustls::crypto::CryptoProvider>>,
+}
+
+impl TlsConfig<'_> {
+    /// Return `include_builtin_roots` if that is explicitly set.
+    ///
+    /// Otherwise, return `false` if `root_cert_path` is set, or `true` if not.
+    ///
+    /// Allows the default to work as expected re. private CA pinning
+    /// while allowing explicit overrides.
+    fn should_include_roots(&self) -> bool {
+        self.include_builtin_roots
+            .unwrap_or(self.root_cert_path.is_none())
+    }
+
+    fn error_if_roots_required(&self) -> Result<(), Error> {
+        if !self.accept_invalid_certs
+            && self.include_builtin_roots == Some(false)
+            && self.root_cert_path.is_none()
+        {
+            return Err(Error::tls(
+                "configuration requires certificate verification, \
+            but built-in roots are disabled and no explicit root certificate was specified; \
+            please check `ConnectOptions` settings",
+            ));
+        }
+
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone)]

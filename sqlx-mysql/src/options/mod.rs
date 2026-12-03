@@ -99,7 +99,7 @@ pub(crate) struct SslOptions {
     pub(crate) ssl_client_cert: Option<CertificateInput>,
     pub(crate) ssl_client_key: Option<CertificateInput>,
 
-    pub(crate) include_root_bundle: bool,
+    pub(crate) include_builtin_roots: Option<bool>,
     pub(crate) danger_custom_rustls_config: bool,
 
     #[cfg(feature = "_tls-rustls")]
@@ -125,7 +125,7 @@ impl MySqlConnectOptions {
                 ssl_client_cert: None,
                 ssl_client_key: None,
 
-                include_root_bundle: true,
+                include_builtin_roots: None,
 
                 danger_custom_rustls_config: false,
 
@@ -337,17 +337,56 @@ impl MySqlConnectOptions {
         self
     }
 
-    /// If `true`, include the root certificate bundle if enabled in the `sqlx` crate features.
+    /// Control the use of built-in TLS roots (a.k.a. CA certificates or trust anchors).
     ///
-    /// If `tls-rustls-native-roots` is enabled, this loads the system root certificates
+    /// # Sources
+    /// If using the `tls-native-tls` feature, the native implementation
+    /// (e.g. OpenSSL, SChannel, Security Framework) searches the system CA certificates store
+    /// during certificate verification. The default location depends on the operating system.
+    ///
+    /// This may include checking system Certificate Revocation Lists (CRLs), if applicable.
+    /// CRLs are generally not included in Linux distributions due to a lack of a standard.
+    ///
+    /// If `tls-rustls-native-roots` is enabled, system CA certificates are loaded
     /// using [`rustls-native-certs`](https://docs.rs/rustls-native-certs/latest/rustls_native_certs/).
     ///
-    /// If `tls-rustls-webpki-roots` is enabled, this includes
-    /// [`webpki_roots::TLS_SERVER_ROOTS`](https://docs.rs/webpki-roots/latest/webpki_roots/constant.TLS_SERVER_ROOTS.html).
+    /// Note that CRLs, if present, are not loaded or checked when using `rustls-native-certs`.
     ///
-    /// If neither feature is enabled, or a custom `rustls::ClientConfig` is set, this does nothing.
-    pub fn ssl_include_root_bundle(mut self, flag: bool) -> Self {
-        self.ssl.options_mut().include_root_bundle = flag;
+    /// If `tls-rustls-webpki-roots` is enabled, [`webpki_roots::TLS_SERVER_ROOTS`](https://docs.rs/webpki-roots/latest/webpki_roots/constant.TLS_SERVER_ROOTS.html)
+    /// is used as the built-in trust store. `webpki-roots` does not include a CRL.
+    ///
+    /// If neither feature is enabled, no built-in roots are available and the trust store defaults
+    /// to empty. If the trust store is empty, [`ssl_ca`] must be explicitly set or
+    /// all connection attempts to fail if using [`MySqlSslMode::VerifyCa`]
+    /// or [`MySqlSslMode::VerifyIdentity`], as the server certificate cannot be verified.
+    ///
+    /// # Behavior
+    /// Note that this setter does nothing if [`rustls_config`][Self::rustls_config] is set,
+    /// as TLS certificate verification is entirely governed by your custom `rustls::ClientConfig`.
+    ///
+    /// ## If Set Explicitly to `true`
+    /// Built-in roots, if available, are always included during connection.
+    ///
+    /// ## If Set Explicitly to `false`
+    /// Built-in roots are never used during connection, whether available or not.
+    ///
+    /// Note that setting this to `false` without setting [`ssl_ca`] will cause
+    /// all connection attempts to fail if using [`MySqlSslMode::VerifyCa`]
+    /// or [`MySqlSslMode::VerifyIdentity`], as the server certificate cannot be verified
+    /// without a trust anchor.
+    ///
+    /// ## Default
+    /// If [`ssl_ca`] is set and this option is not explicitly set to `true`, then built-in roots
+    /// are **not** used. This allows for pinning a private Certificate Authority
+    /// and matches the behavior of `libmysqlclient`.
+    ///
+    /// If `ssl_ca` is **not** set, the built-in roots are included by default unless this option
+    /// is explicitly set to `false`. This deviates from `libmysqlclient` which never searches
+    /// the system trust store unless explicitly configured.
+    ///
+    /// [`ssl_ca`]: Self::ssl_ca
+    pub fn ssl_include_builtin_roots(mut self, flag: bool) -> Self {
+        self.ssl.options_mut().include_builtin_roots = Some(flag);
         self
     }
 
@@ -357,7 +396,7 @@ impl MySqlConnectOptions {
     /// `tls-rustls-ring`). Overrides the default crypto provider features if they are enabled.
     ///
     /// This is a no-op if the `tls-native-tls` feature is also enabled,
-    /// or an explicit `rustls::ClientConfig` is set (with [`Self::rustls_client_config()`].
+    /// or an explicit `rustls::ClientConfig` is set (with [`Self::rustls_config()`].
     ///
     /// # Example: `rustls-graviola`
     /// [`rustls-graviola`] is a pure Rust cryptography provider being developed by some of RusTLS's
@@ -371,7 +410,7 @@ impl MySqlConnectOptions {
     ///     .rustls_crypto_provider(rustls_graviola::default_provider());
     /// ```
     ///
-    /// [`rustls-graviola`]:
+    /// [`rustls-graviola`]: https://docs.rs/rustls-graviola
     /// [issue #4213]: https://github.com/transact-rs/sqlx/issues/4213
     ///
     /// # Note: Global Crypto Provider is Ignored
@@ -429,16 +468,22 @@ impl MySqlConnectOptions {
     /// All other SSL options are no-ops when a custom `ClientConfig` is set.
     /// All behavior must be configured or implemented through the `ClientConfig` itself.
     ///
-    /// For client authentication (mTLS), use one of [`ConfigBuilder::with_client_auth_cert()`],
-    /// [`ConfigBuilder::with_client_cert_resolver()`] or [`ConfigBuilder::with_no_client_auth()`].
+    /// For client authentication (mTLS), use one of `ConfigBuilder::with_client_auth_cert()`,
+    /// `ConfigBuilder::with_client_cert_resolver()` or `ConfigBuilder::with_no_client_auth()`.
     ///
     /// Server certificate verification and Server Name Identification (SNI) must be handled
     /// (or bypassed) by the [`ServerCertVerifier`] set when building the `ClientConfig`.
-    /// Default implementations are offered by [`ClientConfig::with_root_certificates()`]
-    /// and [`ClientConfig::with_webpki_verifier()`].
+    /// Default implementations are offered by `ConfigBuilder::with_root_certificates()`
+    /// and `ConfigBuilder::with_webpki_verifier()`.
     ///
-    /// See also [`rustls-platform-verifier`](https://docs.rs/rustls-platform-verifier/latest/rustls_platform_verifier/)
-    /// for the way to handle system TLS roots as recommended by the RusTLS maintainers.
+    /// See [`rustls::ConfigBuilder`] for details and links.
+    ///
+    /// See also [`rustls-platform-verifier`] for the way to handle system TLS roots
+    /// as recommended by the RusTLS maintainers.
+    ///
+    /// [`ServerCertVerifier`]: rustls::client::danger::ServerCertVerifier
+    /// [`rustls::ConfigBuilder`]: rustls::ConfigBuilder#clientconfig-certificate-configuration
+    /// [`rustls-platform-verifier`]: https://docs.rs/rustls-platform-verifier/latest/rustls_platform_verifier/
     #[cfg(feature = "_tls-rustls")]
     pub fn rustls_config(mut self, config: impl Into<Arc<rustls::ClientConfig>>) -> Self {
         use sqlx_core::net::tls::RustlsConnector;

@@ -107,9 +107,9 @@ pub struct RustlsConnector {
 }
 
 pub async fn connector(tls_config: TlsConfig<'_>) -> Result<RustlsConnector, Error> {
-    // The global `CryptoProvider` (as determined by [`CryptoProvider::get_default()`]) is
+    // The global `CryptoProvider` (as determined by `CryptoProvider::get_default()`) is
     // deliberately ignored by SQLx. This is because, in the coming 0.24 release,
-    // [this API has been deleted from RusTLS](https://docs.rs/rustls/0.24.0-dev.3/rustls/index.html#cryptography-providers),
+    // this API has been deleted from RusTLS (https://docs.rs/rustls/0.24.0-dev.3/rustls/index.html#cryptography-providers),
     // so it makes little sense to write code that depends on it at this point.
     let provider = match tls_config.rustls_crypto_provider {
         Some(provider) => Arc::clone(provider),
@@ -150,7 +150,7 @@ pub async fn connector(tls_config: TlsConfig<'_>) -> Result<RustlsConnector, Err
                 .with_no_client_auth()
         }
     } else {
-        let mut cert_store = if tls_config.include_root_bundle {
+        let mut cert_store = if tls_config.should_include_roots() {
             import_root_certs().await
         } else {
             RootCertStore::empty()
@@ -166,6 +166,10 @@ pub async fn connector(tls_config: TlsConfig<'_>) -> Result<RustlsConnector, Err
 
                 cert_store.add(cert).map_err(|err| Error::Tls(err.into()))?;
             }
+        }
+
+        if cert_store.is_empty() {
+            tls_config.error_if_roots_required()?;
         }
 
         if tls_config.accept_invalid_hostnames {
@@ -486,7 +490,7 @@ MC4CAQAwBQYDK2VwBCIEID8jex+k7LAgC5JfhRHaleP+dhL1s4NemFDa1CMKvcuu
             client_cert_path: None,
             client_key_path: None,
             rustls_crypto_provider: None,
-            include_root_bundle: false,
+            include_builtin_roots: None,
         };
         let Poll::Ready(Ok(RustlsConnector { config })) = pin!(connector(tls_config)).poll(&mut cx)
         else {
