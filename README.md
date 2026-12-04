@@ -297,6 +297,10 @@ The `tls-native-tls` feature uses the platform's native CA certificates by defau
 [`CryptoProvider::install_default()`]: https://docs.rs/rustls/latest/rustls/crypto/struct.CryptoProvider.html#method.install_default
 </details>
 
+> [!WARNING]
+> `ring` has been [deprecated by RusTLS](https://github.com/rustls/rustls/pull/3487) due to a lack of
+> support for [post-quantum cryptography](https://en.wikipedia.org/wiki/Post-quantum_cryptography) (PQC). `aws-lc-rs` is recommended instead.
+
 <details>
 <summary><h4>Databases</h4></summary>
 

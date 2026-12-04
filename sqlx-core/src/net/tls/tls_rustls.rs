@@ -209,6 +209,8 @@ pub async fn connector(tls_config: TlsConfig<'_>) -> Result<RustlsConnector, Err
 fn default_crypto_provider() -> Result<Arc<CryptoProvider>, Error> {
     cfg_if! {
         if #[cfg(feature = "_tls-rustls-ring")] {
+            // Deprecated due to lack of post-quantum algorithms
+            #[allow(deprecated)]
             Ok(Arc::new(rustls::crypto::ring::default_provider()))
         } else if #[cfg(feature = "_tls-rustls-aws-lc-rs")] {
             Ok(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
