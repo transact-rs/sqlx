@@ -2387,8 +2387,8 @@ async fn it_rolls_back_a_transaction_cancelled_during_begin() -> anyhow::Result<
 #[cfg(any(feature = "tls-rustls-base", feature = "tls-native-tls"))]
 #[sqlx_macros::test]
 async fn ssl_mode_required_with_custom_root_ca() -> anyhow::Result<()> {
-    use sqlx_core::connection::ConnectOptions;
-    use sqlx_postgres::PgSslMode;
+    use sqlx::postgres::PgSslMode;
+    use sqlx::ConnectOptions;
 
     /// Throwaway certificate, guaranteed not to validate.
     ///
@@ -2423,7 +2423,8 @@ rzzpBsF5SJIbo/LoX7axIsIFbN9Msn+kNbZ8tfQMlJxKm5QcqlsWI5dhxQoIVF0A
         // OpenSSL
         err_str.contains("unable to get local issuer certificate")
             // RusTLS
-            || err_str.contains("InvalidCertificate(UnknownIssuer)")
+            || err_str.contains("InvalidCertificate(UnknownIssuer)"),
+        "unexpected error {err_str:?}"
     );
 
     Ok(())
