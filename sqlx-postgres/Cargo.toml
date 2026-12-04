@@ -56,7 +56,7 @@ atoi = "2.0"
 base64.workspace = true
 bitflags = { version = "2.4", default-features = false }
 byteorder = { version = "1.4.3", default-features = false, features = ["std"] }
-hex = "0.4.3"
+base16ct = { version = "1", features = ["alloc"] }
 itoa = "1.0.5"
 log = "0.4.18"
 memchr = { version = "2.5.0", default-features = false }

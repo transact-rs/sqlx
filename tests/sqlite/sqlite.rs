@@ -647,11 +647,11 @@ async fn issue_1467() -> anyhow::Result<()> {
 
     // Random seed:
     let seed: [u8; 32] = rand::random();
-    println!("RNG seed: {}", hex::encode(seed));
+    println!("RNG seed: {}", base16ct::lower::encode_string(&seed));
 
     // Pre-determined seed:
     // let mut seed: [u8; 32] = [0u8; 32];
-    // hex::decode_to_slice(
+    // base16ct::mixed::decode(
     //     "135234871d03fc0479e22f2f06395b6074761bac5fe7dcf205dbe01eef9f7794",
     //     &mut seed,
     // )?;

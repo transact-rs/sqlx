@@ -82,7 +82,7 @@ impl Decode<'_, Postgres> for Vec<u8> {
     fn decode(value: PgValueRef<'_>) -> Result<Self, BoxDynError> {
         Ok(match value.format() {
             PgValueFormat::Binary => value.as_bytes()?.to_owned(),
-            PgValueFormat::Text => hex::decode(text_hex_decode_input(value)?)?,
+            PgValueFormat::Text => base16ct::mixed::decode_vec(text_hex_decode_input(value)?)?,
         })
     }
 }
@@ -94,7 +94,13 @@ impl<const N: usize> Decode<'_, Postgres> for [u8; N] {
             PgValueFormat::Binary => {
                 bytes = value.as_bytes()?.try_into()?;
             }
-            PgValueFormat::Text => hex::decode_to_slice(text_hex_decode_input(value)?, &mut bytes)?,
+            PgValueFormat::Text => {
+                let input = text_hex_decode_input(value)?;
+                if base16ct::decoded_len(input)? != N {
+                    return Err(base16ct::Error::InvalidLength.into());
+                }
+                base16ct::mixed::decode(input, &mut bytes)?;
+            }
         };
         Ok(bytes)
     }
@@ -104,3 +110,53 @@ forward_encode_impl!(Arc<[u8]>, &[u8], Postgres);
 forward_encode_impl!(Rc<[u8]>, &[u8], Postgres);
 forward_encode_impl!(Box<[u8]>, &[u8], Postgres);
 forward_encode_impl!(Cow<'_, [u8]>, &[u8], Postgres);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text_bytea(value: &[u8]) -> PgValueRef<'_> {
+        PgValueRef {
+            value: Some(value),
+            row: None,
+            type_info: PgTypeInfo::BYTEA,
+            format: PgValueFormat::Text,
+        }
+    }
+
+    #[test]
+    fn text_bytea_decodes_mixed_case_and_rejects_malformed_hex() {
+        let value = text_bytea(br"\xAb00");
+        assert_eq!(
+            <Vec<u8> as Decode<Postgres>>::decode(value.clone()).unwrap(),
+            [0xab, 0]
+        );
+        assert_eq!(
+            <[u8; 2] as Decode<Postgres>>::decode(value).unwrap(),
+            [0xab, 0]
+        );
+
+        for input in [
+            br"\x0xab".as_slice(),
+            br"\x0Xab",
+            br"\xabc",
+            br"\xag",
+            b"abcd",
+        ] {
+            let value = text_bytea(input);
+            assert!(<Vec<u8> as Decode<Postgres>>::decode(value.clone()).is_err());
+            assert!(<[u8; 2] as Decode<Postgres>>::decode(value).is_err());
+        }
+    }
+
+    #[test]
+    fn fixed_size_text_bytea_requires_exact_length() {
+        for input in [br"\xab".as_slice(), br"\xab0001"] {
+            assert!(<[u8; 2] as Decode<Postgres>>::decode(text_bytea(input)).is_err());
+        }
+        assert_eq!(
+            <[u8; 0] as Decode<Postgres>>::decode(text_bytea(br"\x")).unwrap(),
+            [0u8; 0]
+        );
+    }
+}

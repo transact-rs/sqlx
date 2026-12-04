@@ -64,14 +64,14 @@ impl FrontendMessage for Password<'_> {
                 hasher.update(password);
                 hasher.update(username);
 
-                let mut output = hex::encode(hasher.finalize_reset());
+                let mut output = base16ct::lower::encode_string(&hasher.finalize_reset());
 
                 hasher.update(&output);
                 hasher.update(salt);
 
                 // This is not really optimal but hopefully this is an uncommon code path.
                 // MD5 password hashing should really be phased out anyway.
-                output = hex::encode(hasher.finalize());
+                output = base16ct::lower::encode_string(&hasher.finalize());
                 output.insert_str(0, "md5");
 
                 buf.put_str_nul(&output);
