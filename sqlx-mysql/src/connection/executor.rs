@@ -309,13 +309,16 @@ impl<'c> Executor<'c> for &'c mut MySqlConnection {
         let mut s = self.fetch_many(query);
 
         Box::pin(async move {
+            // Drain the stream: an error can still follow the first row.
+            let mut ret = None;
             while let Some(v) = s.try_next().await? {
-                if let Either::Right(r) = v {
-                    return Ok(Some(r));
+                match v {
+                    Either::Right(r) if ret.is_none() => ret = Some(r),
+                    _ => {}
                 }
             }
 
-            Ok(None)
+            Ok(ret)
         })
     }
 
