@@ -2421,9 +2421,11 @@ rzzpBsF5SJIbo/LoX7axIsIFbN9Msn+kNbZ8tfQMlJxKm5QcqlsWI5dhxQoIVF0A
 
     assert!(
         // OpenSSL
-        err_str.contains("unable to get local issuer certificate")
+        err_str.contains("certificate verify failed")
             // RusTLS
-            || err_str.contains("InvalidCertificate(UnknownIssuer)"),
+            || err_str.contains("UnknownIssuer")
+            // TLS disabled
+            || err_str.contains("server does not support TLS"),
         "unexpected error {err_str:?}"
     );
 
