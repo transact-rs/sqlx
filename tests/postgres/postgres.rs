@@ -2382,3 +2382,103 @@ async fn it_rolls_back_a_transaction_cancelled_during_begin() -> anyhow::Result<
 
     Ok(())
 }
+
+#[sqlx_macros::test]
+async fn it_recovers_unfinished_work_on_pool_release() -> anyhow::Result<()> {
+    let mut conn = new::<Postgres>().await?;
+    conn.on_pool_release().await?;
+
+    sqlx::query("SELECT 1").execute(&mut conn).await?;
+    conn.on_pool_release().await?;
+
+    {
+        let mut rows = sqlx::query("SELECT generate_series(1, 100000)").fetch(&mut conn);
+        rows.try_next().await?;
+    }
+    conn.on_pool_release().await?;
+
+    assert!(sqlx::query("SELECT 1 / 0")
+        .execute(&mut conn)
+        .await
+        .is_err());
+    conn.on_pool_release().await?;
+
+    let tx = conn.begin().await?;
+    drop(tx);
+    conn.on_pool_release().await?;
+
+    let lock = PgAdvisoryLock::new("sqlx-postgres-pool-release");
+    drop(lock.acquire(&mut conn).await?);
+    conn.on_pool_release().await?;
+
+    conn.execute("CREATE TEMPORARY TABLE pool_release_copy (id INT)")
+        .await?;
+    let copy = conn
+        .copy_in_raw("COPY pool_release_copy (id) FROM STDIN")
+        .await?;
+    drop(copy);
+    assert!(
+        conn.on_pool_release().await.is_err(),
+        "the release hook reports the aborted copy"
+    );
+    conn.on_pool_release().await?;
+    let two: i32 = sqlx::query_scalar("SELECT 2").fetch_one(&mut conn).await?;
+    assert_eq!(two, 2, "the connection is back in step with the server");
+
+    Ok(())
+}
+
+// Regression: `COPY ... FROM STDIN` did not count the `ReadyForQuery` it is owed. A `finish()` cancelled while the server was still processing the copy left the connection looking idle, with `CommandComplete` and `ReadyForQuery` still to arrive as the replies to the next statement.
+#[sqlx_macros::test]
+async fn it_flushes_a_pooled_copy_in_cancelled_during_finish() -> anyhow::Result<()> {
+    use sqlx::postgres::PgPoolCopyExt;
+
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&dotenvy::var("DATABASE_URL")?)
+        .await?;
+
+    // Temporary objects keep the test self-contained; the single-connection pool keeps them visible.
+    sqlx::raw_sql(
+        r#"
+        CREATE TEMPORARY TABLE copy_in_cancel (id INT);
+        CREATE FUNCTION pg_temp.slow_statement() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN PERFORM pg_sleep(1); RETURN NULL; END
+        $$;
+        CREATE TRIGGER slow_statement AFTER INSERT ON copy_in_cancel
+            FOR EACH STATEMENT EXECUTE FUNCTION pg_temp.slow_statement();
+        "#,
+    )
+    .execute(&pool)
+    .await?;
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&pool)
+        .await?;
+
+    let mut copy = pool
+        .copy_in_raw("COPY copy_in_cancel (id) FROM STDIN")
+        .await?;
+    copy.send(b"1\n".as_slice()).await?;
+    // The statement trigger runs after the last row, so `finish()` is still waiting for `CommandComplete`.
+    let cancelled = sqlx_core::rt::timeout(Duration::from_millis(200), copy.finish()).await;
+    assert!(cancelled.is_err(), "the copy should not have finished yet");
+
+    let (reused, two): (i32, i32) = sqlx::query_as("SELECT pg_backend_pid(), 2")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(two, 2);
+    assert_eq!(
+        reused, pid,
+        "the connection should have been flushed, not replaced"
+    );
+
+    let copied: i64 = sqlx::query_scalar("SELECT count(*) FROM copy_in_cancel")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(
+        copied, 1,
+        "the cancelled finish still completed on the server"
+    );
+
+    Ok(())
+}
