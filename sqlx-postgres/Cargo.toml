@@ -12,7 +12,7 @@ rust-version.workspace = true
 [features]
 any = ["sqlx-core/any"]
 json = ["dep:serde", "dep:serde_json", "sqlx-core/json"]
-migrate = ["sqlx-core/migrate", "dep:crc"]
+migrate = ["sqlx-core/migrate", "dep:crc", "dep:dotenvy"]
 offline = ["json", "sqlx-core/offline", "smallvec/serde"]
 
 # Type Integration features
@@ -66,7 +66,7 @@ stringprep = "0.1.2"
 tracing = { workspace = true }
 whoami = { version = "2.0.2", features = ["std"], default-features = false }
 
-dotenvy.workspace = true
+dotenvy = { workspace = true, optional = true }
 thiserror.workspace = true
 
 serde = { version = "1.0.219", optional = true, features = ["derive"] }
