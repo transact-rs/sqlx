@@ -21,6 +21,9 @@ pub enum PgSslMode {
     /// First try an SSL connection; if that fails, try a non-SSL (plaintext) connection.
     ///
     /// This is the default if no other mode is specified.
+    ///
+    /// The server root certificate is not verified since a failure would just fall back to a
+    /// plaintext connection to the same host anyway.
     #[default]
     Prefer,
 

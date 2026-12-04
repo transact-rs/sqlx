@@ -51,10 +51,15 @@ async fn maybe_upgrade<S: Socket>(
     } else {
         let ssl_options = options.ssl.options();
 
-        let accept_invalid_certs = !matches!(
-            ssl_options.ssl_mode,
-            PgSslMode::VerifyCa | PgSslMode::VerifyFull
-        );
+        let accept_invalid_certs = match (ssl_options.ssl_mode, &ssl_options.ssl_root_cert) {
+            (PgSslMode::VerifyCa | PgSslMode::VerifyFull, _) => false,
+            // https://github.com/transact-rs/sqlx/issues/879
+            (PgSslMode::Require, Some(_)) => false,
+            // For `preferred` or `require` without a root CA,
+            // a secure connection is better than a plaintext one.
+            _ => true,
+        };
+
         let accept_invalid_hostnames = !matches!(ssl_options.ssl_mode, PgSslMode::VerifyFull);
 
         let tls_config = TlsConfig {
@@ -67,6 +72,7 @@ async fn maybe_upgrade<S: Socket>(
             #[cfg(feature = "_tls-rustls")]
             rustls_crypto_provider: ssl_options.rustls_crypto_provider.as_ref(),
         };
+
         let connector = tls::connector(tls_config).await?;
         options.ssl.get_connector_or_init(|| connector)
     };

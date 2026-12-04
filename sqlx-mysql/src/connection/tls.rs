@@ -59,12 +59,21 @@ pub(super) async fn maybe_upgrade<S: Socket>(
     } else {
         let ssl_options = options.ssl.options();
 
+        let accept_invalid_certs = match (ssl_options.ssl_mode, &ssl_options.ssl_ca) {
+            (MySqlSslMode::VerifyCa | MySqlSslMode::VerifyIdentity, _) => false,
+            // Similar to https://github.com/transact-rs/sqlx/issues/879
+            // The behavior of `libmysqlclient` is identical, though it never uses system roots
+            // by default: https://github.com/mysql/mysql-server/blob/4573da3722ad8cb3395b032b06f990226dd2db4d/vio/viosslfactories.cc#L492-L496
+            (MySqlSslMode::Required, Some(_)) => false,
+            _ => true,
+        };
+
+        let accept_invalid_hostnames =
+            !matches!(ssl_options.ssl_mode, MySqlSslMode::VerifyIdentity);
+
         let tls_config = TlsConfig {
-            accept_invalid_certs: !matches!(
-                ssl_options.ssl_mode,
-                MySqlSslMode::VerifyCa | MySqlSslMode::VerifyIdentity
-            ),
-            accept_invalid_hostnames: !matches!(ssl_options.ssl_mode, MySqlSslMode::VerifyIdentity),
+            accept_invalid_certs,
+            accept_invalid_hostnames,
             root_cert_path: ssl_options.ssl_ca.as_ref(),
             client_cert_path: ssl_options.ssl_client_cert.as_ref(),
             client_key_path: ssl_options.ssl_client_key.as_ref(),
@@ -74,6 +83,7 @@ pub(super) async fn maybe_upgrade<S: Socket>(
             #[cfg(feature = "_tls-rustls")]
             rustls_crypto_provider: None,
         };
+
         let connector = tls::connector(tls_config).await?;
         options.ssl.get_connector_or_init(|| connector)
     };
