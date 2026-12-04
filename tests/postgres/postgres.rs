@@ -2382,3 +2382,45 @@ async fn it_rolls_back_a_transaction_cancelled_during_begin() -> anyhow::Result<
 
     Ok(())
 }
+
+// https://github.com/transact-rs/sqlx/issues/879
+#[cfg(any(feature = "tls-rustls-base", feature = "tls-native-tls"))]
+#[sqlx_macros::test]
+async fn ssl_mode_required_with_custom_root_ca() -> anyhow::Result<()> {
+    use sqlx_core::connection::ConnectOptions;
+    use sqlx_postgres::PgSslMode;
+
+    /// Throwaway certificate, guaranteed not to validate.
+    ///
+    /// Valid until Nov 29 2046 02:26:59 GMT
+    const INVALID_CERTIFICATE: &str = "-----BEGIN CERTIFICATE-----
+        MIIBfDCCAS6gAwIBAgIUCBgeyKZUsyDQO5IhN6iWCuAspC0wBQYDK2VwMEQxCzAJ
+        BgNVBAYTAnVzMQswCQYDVQQIDAJjYTEUMBIGA1UECgwLdHJhbnNhY3QtcnMxEjAQ
+        BgNVBAMMCXNxbHgudGVzdDAeFw0yNjEyMDQwMjI2NTlaFw00NjExMjkwMjI2NTla
+        MEQxCzAJBgNVBAYTAnVzMQswCQYDVQQIDAJjYTEUMBIGA1UECgwLdHJhbnNhY3Qt
+        cnMxEjAQBgNVBAMMCXNxbHgudGVzdDAqMAUGAytlcAMhALQq1P0DArBn+isuAFTK
+        i4nKnW3Yvj5cdlyDLNx7jDBWozIwMDAdBgNVHQ4EFgQUI6wigLP/4GkzsHA3sxi5
+        9YjGlGIwDwYDVR0TAQH/BAUwAwEB/zAFBgMrZXADQQA+NxmfS1LfQgLhvIkK27Ew
+        rzzpBsF5SJIbo/LoX7axIsIFbN9Msn+kNbZ8tfQMlJxKm5QcqlsWI5dhxQoIVF0A
+        -----END CERTIFICATE-----
+    ";
+
+    let url = dotenvy::var("DATABASE_URL")?;
+
+    let options = url
+        .parse::<PgConnectOptions>()?
+        .ssl_mode(PgSslMode::Require)
+        .ssl_root_cert_from_pem(INVALID_CERTIFICATE.as_bytes().into());
+
+    let Err(e) = options.connect().await else {
+        panic!("expected connection attempt with invalid CA certificate to fail")
+    };
+
+    let sqlx::Error::Tls(err) = e else {
+        panic!("unexpected error variant: {e:?}");
+    };
+
+    assert_eq!(err.to_string(), "");
+
+    Ok(())
+}
