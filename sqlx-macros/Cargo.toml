@@ -30,6 +30,8 @@ _tls-rustls-ring-native-roots = ["sqlx-macros-core/_tls-rustls-ring-native-roots
 derive = ["sqlx-macros-core/derive"]
 macros = ["sqlx-macros-core/macros"]
 migrate = ["sqlx-macros-core/migrate"]
+openssl = ["sqlx-macros-core/openssl"]
+digest-rust-crypto = ["sqlx-macros-core/digest-rust-crypto"]
 
 sqlx-toml = ["sqlx-macros-core/sqlx-toml"]
 
