@@ -266,8 +266,8 @@ mod test {
 
     #[test]
     fn hstore_deserialize_ok() {
-        let empty = hex::decode(EMPTY).unwrap();
-        let name_surname_age = hex::decode(NAME_SURNAME_AGE).unwrap();
+        let empty = base16ct::mixed::decode_vec(EMPTY).unwrap();
+        let name_surname_age = base16ct::mixed::decode_vec(NAME_SURNAME_AGE).unwrap();
 
         let empty = PgValueRef {
             value: Some(empty.as_slice()),
@@ -312,7 +312,7 @@ mod test {
             .encode_by_ref(&mut buff)
             .unwrap();
 
-        assert_eq!(hex::encode(buff.as_slice()), EMPTY);
+        assert_eq!(base16ct::lower::encode_string(buff.as_slice()), EMPTY);
 
         buff.clear();
 
@@ -324,6 +324,9 @@ mod test {
         .encode_by_ref(&mut buff)
         .unwrap();
 
-        assert_eq!(hex::encode(buff.as_slice()), NAME_SURNAME_AGE);
+        assert_eq!(
+            base16ct::lower::encode_string(buff.as_slice()),
+            NAME_SURNAME_AGE
+        );
     }
 }

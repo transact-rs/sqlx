@@ -210,5 +210,5 @@ pub(super) fn hash_string(query: &str) -> String {
     // picked `sha2` because it's already in the dependency tree for both MySQL and Postgres
     use sha2::{Digest, Sha256};
 
-    hex::encode(Sha256::digest(query.as_bytes()))
+    base16ct::lower::encode_string(&Sha256::digest(query.as_bytes()))
 }

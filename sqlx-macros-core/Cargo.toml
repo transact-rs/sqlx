@@ -70,7 +70,7 @@ cfg-if = { workspace = true}
 dotenvy = { workspace = true }
 thiserror = { workspace = true, optional = true }
 
-hex = { version = "0.4.3" }
+base16ct = { version = "1", features = ["alloc"] }
 heck = { version = "0.5" }
 either = "1.6.1"
 proc-macro2 = { version = "1.0.83", default-features = false }
