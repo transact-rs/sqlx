@@ -27,7 +27,7 @@ _sqlite = []
 
 # SQLx features
 derive = []
-macros = ["thiserror"]
+macros = ["thiserror", "dep:dotenvy"]
 migrate = ["sqlx-core/migrate"]
 
 sqlx-toml = ["sqlx-core/sqlx-toml", "sqlx-sqlite?/sqlx-toml"]
@@ -67,7 +67,7 @@ smol = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 
 cfg-if = { workspace = true}
-dotenvy = { workspace = true }
+dotenvy = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
 
 hex = { version = "0.4.3" }
