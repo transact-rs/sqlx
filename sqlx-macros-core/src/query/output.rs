@@ -185,13 +185,7 @@ pub fn quote_query_as<DB: DatabaseExt>(
     let db_path = DB::db_path();
     let row_path = DB::row_path();
 
-    // if this query came from a file, use `include_str!()` to tell the compiler where it came from
-    let sql = if let Some(ref path) = &input.file_path {
-        quote::quote_spanned! { input.src_span => include_str!(#path) }
-    } else {
-        let sql = &input.sql;
-        quote! { #sql }
-    };
+    let sql = quote_sql(input);
 
     quote! {
         ::sqlx::__query_with_result::<#db_path, _>(#sql, #bind_args).try_map(|row: #row_path| {
@@ -236,11 +230,21 @@ pub fn quote_query_scalar<DB: DatabaseExt>(
     };
 
     let db = DB::db_path();
-    let query = &input.sql;
+    let query = quote_sql(input);
 
     Ok(quote! {
         ::sqlx::__query_scalar_with_result::<#db, #ty, _>(#query, #bind_args)
     })
+}
+
+pub fn quote_sql(input: &QueryMacroInput) -> TokenStream {
+    // if this query came from a file, use `include_str!()` to tell the compiler where it came from
+    if let Some(path) = &input.file_path {
+        quote::quote_spanned! { input.src_span => include_str!(#path) }
+    } else {
+        let sql = &input.sql;
+        quote! { #sql }
+    }
 }
 
 fn get_column_type<DB: DatabaseExt>(
