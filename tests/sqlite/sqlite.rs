@@ -1501,3 +1501,31 @@ async fn issue_4300() -> anyhow::Result<()> {
 
     Ok(())
 }
+
+#[sqlx_macros::test]
+async fn it_reads_new_columns_after_cached_statement_is_reprepared() -> anyhow::Result<()> {
+    let mut conn = SqliteConnection::connect("sqlite::memory:").await?;
+    conn.execute("CREATE TABLE songs (id INTEGER PRIMARY KEY, title TEXT NOT NULL)")
+        .await?;
+    conn.execute("INSERT INTO songs (title) VALUES ('One')")
+        .await?;
+
+    let row = sqlx::query("SELECT * FROM songs")
+        .fetch_one(&mut conn)
+        .await?;
+    assert_eq!(row.columns().len(), 2);
+
+    // SQLite re-prepares the cached statement on its next step, and `*` now has a third column.
+    conn.execute("ALTER TABLE songs ADD COLUMN genre TEXT")
+        .await?;
+
+    let row = sqlx::query("SELECT * FROM songs")
+        .fetch_one(&mut conn)
+        .await?;
+    assert_eq!(row.columns().len(), 3);
+    assert_eq!(row.columns()[2].name(), "genre");
+    assert_eq!(row.try_get::<String, _>("title")?, "One");
+    assert_eq!(row.try_get::<Option<String>, _>("genre")?, None);
+
+    Ok(())
+}
