@@ -191,7 +191,7 @@ time = { version = "0.3.48", features = ["formatting", "parsing", "macros"] }
 uuid = "1.12.1"
 
 # Common utility crates
-base64 = { version = "0.22.1", default-features = false, features = ["alloc"] }
+base64 = { version = "0.23", default-features = false, features = ["alloc"] }
 cfg-if = "1.0.0"
 dotenvy = { version = "0.15.7", default-features = false }
 thiserror = { version = "2.0.18", default-features = false, features = ["std"] }
