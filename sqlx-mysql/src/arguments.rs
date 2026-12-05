@@ -1,4 +1,5 @@
 use crate::encode::{Encode, IsNull};
+use crate::protocol::text::ColumnFlags;
 use crate::types::Type;
 use crate::{MySql, MySqlTypeInfo};
 pub(crate) use sqlx_core::arguments::*;
@@ -14,6 +15,19 @@ pub struct MySqlArguments {
 }
 
 impl MySqlArguments {
+    /// The type and signedness of each parameter, as `COM_STMT_EXECUTE` sends them.
+    pub(crate) fn parameter_types(&self) -> Vec<u8> {
+        self.types
+            .iter()
+            .flat_map(|ty| {
+                [
+                    ty.r#type as u8,
+                    u8::from(ty.flags.contains(ColumnFlags::UNSIGNED)),
+                ]
+            })
+            .collect()
+    }
+
     pub(crate) fn add<'q, T>(&mut self, value: T) -> Result<(), BoxDynError>
     where
         T: Encode<'q, MySql> + Type<MySql>,

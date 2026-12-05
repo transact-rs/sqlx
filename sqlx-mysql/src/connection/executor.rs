@@ -76,20 +76,31 @@ impl MySqlConnection {
     async fn get_or_prepare_statement(
         &mut self,
         sql: &str,
+        parameter_types: Option<&[u8]>,
     ) -> Result<(u32, MySqlStatementMetadata), Error> {
-        if let Some(statement) = self.inner.cache_statement.get_mut(sql) {
-            // <MySqlStatementMetadata> is internally reference-counted
-            return Ok((*statement).clone());
+        if let Some((id, metadata, executed_with)) = self.inner.cache_statement.get_mut(sql) {
+            // MySQL 8.0.22+ keeps the parameter types of a statement's first execution, so executing it with
+            // other types can return wrong results; prepare it again instead.
+            let types_changed = matches!(
+                (executed_with.as_deref(), parameter_types),
+                (Some(old), Some(new)) if old != new
+            );
+            if !types_changed {
+                if executed_with.is_none() {
+                    *executed_with = parameter_types.map(<[u8]>::to_vec);
+                }
+                // <MySqlStatementMetadata> is internally reference-counted
+                return Ok((*id, metadata.clone()));
+            }
         }
 
         let (id, metadata) = self.prepare_statement(sql).await?;
 
-        // in case of the cache being full, close the least recently used statement
-        if let Some((id, _)) = self
-            .inner
-            .cache_statement
-            .insert(sql, (id, metadata.clone()))
-        {
+        // close the statement this one replaces, or the least recently used one if the cache is full
+        if let Some((id, ..)) = self.inner.cache_statement.insert(
+            sql,
+            (id, metadata.clone(), parameter_types.map(<[u8]>::to_vec)),
+        ) {
             self.inner
                 .stream
                 .send_packet(StmtClose { statement: id })
@@ -123,7 +134,7 @@ impl MySqlConnection {
             let format = if let Some(arguments) = arguments {
                 if persistent && self.inner.cache_statement.is_enabled() {
                     let (id, metadata) = self
-                        .get_or_prepare_statement(sql)
+                        .get_or_prepare_statement(sql, Some(&arguments.parameter_types()))
                         .await?;
 
                     if arguments.types.len() != metadata.parameters {
@@ -331,7 +342,7 @@ impl<'c> Executor<'c> for &'c mut MySqlConnection {
             self.inner.stream.wait_until_ready().await?;
 
             let metadata = if self.inner.cache_statement.is_enabled() {
-                self.get_or_prepare_statement(sql.as_str()).await?.1
+                self.get_or_prepare_statement(sql.as_str(), None).await?.1
             } else {
                 let (id, metadata) = self.prepare_statement(sql.as_str()).await?;
 
