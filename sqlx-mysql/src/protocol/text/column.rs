@@ -176,6 +176,7 @@ impl ColumnType {
         let is_binary = flags.contains(ColumnFlags::BINARY);
         let is_unsigned = flags.contains(ColumnFlags::UNSIGNED);
         let is_enum = flags.contains(ColumnFlags::ENUM);
+        let is_set = flags.contains(ColumnFlags::SET);
 
         match self {
             ColumnType::Tiny if max_size == Some(1) => "BOOLEAN",
@@ -205,8 +206,9 @@ impl ColumnType {
             ColumnType::Json => "JSON",
             ColumnType::Vector => "VECTOR",
 
-            ColumnType::String if is_binary => "BINARY",
             ColumnType::String if is_enum => "ENUM",
+            ColumnType::String if is_set => "SET",
+            ColumnType::String if is_binary => "BINARY",
             ColumnType::VarChar | ColumnType::VarString if is_binary => "VARBINARY",
 
             ColumnType::String => "CHAR",
@@ -291,6 +293,29 @@ mod tests {
         assert_eq!(
             column.r#type.name(column.flags, Some(column.max_size)),
             "VECTOR"
+        );
+    }
+
+    #[test]
+    fn names_enum_and_set_columns_with_a_binary_collation() {
+        // MySQL reports ENUM/SET columns as `String` with the ENUM/SET flag,
+        // and also sets BINARY for a binary collation such as `utf8mb4_bin`.
+        let enum_flags = ColumnFlags::ENUM | ColumnFlags::BINARY;
+        let set_flags = ColumnFlags::SET | ColumnFlags::BINARY;
+
+        assert_eq!(ColumnType::String.name(enum_flags, Some(4)), "ENUM");
+        assert_eq!(ColumnType::String.name(set_flags, Some(8)), "SET");
+        assert_eq!(ColumnType::String.name(ColumnFlags::ENUM, Some(4)), "ENUM");
+        assert_eq!(ColumnType::String.name(ColumnFlags::SET, Some(8)), "SET");
+
+        // plain binary and character columns are unaffected
+        assert_eq!(
+            ColumnType::String.name(ColumnFlags::BINARY, Some(4)),
+            "BINARY"
+        );
+        assert_eq!(
+            ColumnType::String.name(ColumnFlags::empty(), Some(4)),
+            "CHAR"
         );
     }
 }
