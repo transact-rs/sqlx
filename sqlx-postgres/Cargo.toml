@@ -10,10 +10,30 @@ repository.workspace = true
 rust-version.workspace = true
 
 [features]
+# The RustCrypto backends are the defaults (upstream behavior unchanged:
+# md-5/hmac/sha2/hkdf were previously non-optional dependencies); `openssl`,
+# when enabled, takes precedence over them.
+default = ["md5-rust-crypto", "scram-rust-crypto", "advisory-lock-rust-crypto"]
 any = ["sqlx-core/any"]
 json = ["dep:serde", "dep:serde_json", "sqlx-core/json"]
 migrate = ["sqlx-core/migrate", "dep:crc"]
 offline = ["json", "sqlx-core/offline", "smallvec/serde"]
+
+# Route the legacy `md5` password-authentication method (PasswordMessage's
+# `Password::Md5` variant, see src/message/password.rs), SCRAM-SHA-256
+# (the modern SASL method, see src/connection/sasl.rs), and the advisory-
+# lock key derivation (HKDF-SHA256 via OpenSSL's own EVP_KDF-HKDF, see
+# src/advisory_lock.rs) through system OpenSSL instead of the RustCrypto
+# `md-5`/`hmac`/`sha2`/`hkdf` crates, for environments that require all
+# cryptographic operations to go through a FIPS-certifiable OpenSSL build.
+# The EVP_KDF provider API requires OpenSSL 3.x.
+openssl = ["dep:openssl", "dep:openssl-sys"]
+# The RustCrypto backends of the same code paths, on by default (see
+# above): only useful to name explicitly when re-enabling them alongside a
+# build that turns the defaults off.
+md5-rust-crypto = ["dep:md-5"]
+scram-rust-crypto = ["dep:hmac", "dep:sha2", "dep:subtle"]
+advisory-lock-rust-crypto = ["dep:hkdf", "dep:sha2"]
 
 # Type Integration features
 bigdecimal = ["dep:bigdecimal", "dep:num-bigint", "sqlx-core/bigdecimal"]
@@ -34,11 +54,23 @@ futures-util = { version = "0.3.32", default-features = false, features = ["allo
 
 # Cryptographic Primitives
 crc = { workspace = true, optional = true }
-hkdf = { workspace = true }
-hmac = { workspace = true }
-md-5 = { workspace = true }
+hkdf = { workspace = true, optional = true }
+hmac = { workspace = true, optional = true }
+md-5 = { workspace = true, optional = true }
+openssl = { workspace = true, optional = true }
+# Direct FFI for the EVP_KDF provider API (HKDF) used by the `openssl`
+# backend's advisory-lock key derivation: the `openssl` crate doesn't wrap
+# EVP_KDF, and doesn't re-export `openssl-sys` either. Resolves to the same
+# openssl-sys instance as `openssl` itself (same version requirement range),
+# so there's no second libcrypto binding in the build.
+openssl-sys = { workspace = true, optional = true }
 rand = { workspace = true }
-sha2 = { workspace = true }
+sha2 = { workspace = true, optional = true }
+# Constant-time comparison for SCRAM-SHA-256's server-signature check, on
+# the RustCrypto backend only (the `openssl` backend uses
+# `openssl::memcmp::eq` instead). Not a cryptographic primitive itself, so
+# it isn't backend-selected.
+subtle = { version = "2", optional = true }
 
 # Type Integrations (versions inherited from `[workspace.dependencies]`)
 bigdecimal = { workspace = true, optional = true }
@@ -83,6 +115,15 @@ features = ["postgres", "derive"]
 
 [target.'cfg(target_os = "windows")'.dependencies]
 etcetera = "0.11.0"
+
+[dev-dependencies]
+# Cross-checked against the SCRAM-SHA-256 (sasl.rs) and advisory-lock
+# (advisory_lock.rs) OpenSSL implementations' own tests, regardless of
+# which release feature set is active; never shipped (dev-only).
+hmac.workspace = true
+sha2.workspace = true
+hkdf.workspace = true
+futures-executor = "0.3"
 
 [lints]
 workspace = true
