@@ -16,6 +16,7 @@ use futures_core::stream::BoxStream;
 use futures_core::Stream;
 use futures_util::TryStreamExt;
 use sqlx_core::arguments::Arguments;
+use sqlx_core::bytes::Bytes;
 use sqlx_core::sql_str::SqlStr;
 use sqlx_core::Either;
 use std::{pin::pin, sync::Arc};
@@ -377,6 +378,9 @@ impl PgConnection {
                     BackendMessageFormat::CommandComplete => {
                         // a SQL command completed normally
                         let cc: CommandComplete = message.decode()?;
+
+                        self.inner.last_command_tag =
+                            Some(Bytes::copy_from_slice(cc.tag()));
 
                         let rows_affected = cc.rows_affected();
                         logger.increase_rows_affected(rows_affected);
