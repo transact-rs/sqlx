@@ -21,6 +21,12 @@ impl BackendMessage for CommandComplete {
 }
 
 impl CommandComplete {
+    /// The command tag, e.g. `COMMIT`, `ROLLBACK`, `INSERT 0 1`,
+    /// without the trailing NUL byte.
+    pub(crate) fn tag(&self) -> &[u8] {
+        self.tag.strip_suffix(b"\0").unwrap_or(&self.tag)
+    }
+
     /// Returns the number of rows affected.
     /// If the command does not return rows (e.g., "CREATE TABLE"), returns 0.
     pub fn rows_affected(&self) -> u64 {
@@ -57,6 +63,20 @@ fn test_decode_command_complete_for_update() {
     let cc = CommandComplete::decode_body(Bytes::from_static(DATA)).unwrap();
 
     assert_eq!(cc.rows_affected(), 5);
+}
+
+#[test]
+fn test_command_complete_tag() {
+    for (data, tag) in [
+        (&b"COMMIT\0"[..], &b"COMMIT"[..]),
+        (&b"ROLLBACK\0"[..], &b"ROLLBACK"[..]),
+        (&b"INSERT 0 1214\0"[..], &b"INSERT 0 1214"[..]),
+        (&b"BEGIN\0"[..], &b"BEGIN"[..]),
+    ] {
+        let cc = CommandComplete::decode_body(Bytes::from_static(data)).unwrap();
+
+        assert_eq!(cc.tag(), tag);
+    }
 }
 
 #[cfg(all(test, not(debug_assertions)))]
