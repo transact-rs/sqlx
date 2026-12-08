@@ -9,6 +9,7 @@ use std::num::Saturating;
 use std::ops::Deref;
 
 /// The same structure is sent for both `CopyInResponse` and `CopyOutResponse`
+#[derive(Default)]
 pub struct CopyResponseData {
     pub format: i8,
     pub num_columns: i16,
