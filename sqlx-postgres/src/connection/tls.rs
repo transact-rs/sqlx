@@ -7,26 +7,36 @@ use crate::net::{Socket, SocketIntoBox, WithSocket};
 use crate::message::SslRequest;
 use crate::{PgConnectOptions, PgSslMode};
 
-pub struct MaybeUpgradeTls<'a>(pub &'a PgConnectOptions);
+/// Whether a single connection attempt uses TLS.
+///
+/// [`PgSslMode`] is the policy the user picked. `PgConnection::establish` turns it into one
+/// or more attempts, and certificate checks still follow the policy.
+#[derive(Clone, Copy)]
+pub enum Encryption {
+    Off,
+    IfOffered,
+    Required,
+}
+
+pub struct MaybeUpgradeTls<'a>(pub &'a PgConnectOptions, pub Encryption);
 
 impl WithSocket for MaybeUpgradeTls<'_> {
     type Output = crate::Result<Box<dyn Socket>>;
 
     async fn with_socket<S: Socket>(self, socket: S) -> Self::Output {
-        maybe_upgrade(socket, self.0).await
+        maybe_upgrade(socket, self.0, self.1).await
     }
 }
 
 async fn maybe_upgrade<S: Socket>(
     mut socket: S,
     options: &PgConnectOptions,
+    encryption: Encryption,
 ) -> Result<Box<dyn Socket>, Error> {
-    // https://www.postgresql.org/docs/12/libpq-ssl.html#LIBPQ-SSL-SSLMODE-STATEMENTS
-    match options.ssl_options.ssl_mode {
-        // FIXME: Implement ALLOW
-        PgSslMode::Allow | PgSslMode::Disable => return Ok(Box::new(socket)),
+    match encryption {
+        Encryption::Off => return Ok(Box::new(socket)),
 
-        PgSslMode::Prefer => {
+        Encryption::IfOffered => {
             if !tls::available() {
                 return Ok(Box::new(socket));
             }
@@ -37,7 +47,7 @@ async fn maybe_upgrade<S: Socket>(
             }
         }
 
-        PgSslMode::Require | PgSslMode::VerifyFull | PgSslMode::VerifyCa => {
+        Encryption::Required => {
             tls::error_if_unavailable()?;
 
             if !request_upgrade(&mut socket, options).await? {

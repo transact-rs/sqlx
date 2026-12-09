@@ -3,14 +3,17 @@ use futures_util::{Stream, StreamExt, TryStreamExt};
 use sqlx::postgres::types::Oid;
 use sqlx::postgres::{
     PgAdvisoryLock, PgConnectOptions, PgConnection, PgDatabaseError, PgErrorPosition, PgListener,
-    PgPoolOptions, PgRow, PgSeverity, Postgres, PG_COPY_MAX_DATA_LEN,
+    PgPoolOptions, PgRow, PgSeverity, PgSslMode, Postgres, PG_COPY_MAX_DATA_LEN,
 };
 use sqlx::{Column, Connection, Executor, Row, SqlSafeStr, Statement, TypeInfo};
 use sqlx_core::sql_str::AssertSqlSafe;
 use sqlx_core::{bytes::Bytes, error::BoxDynError};
 use sqlx_test::{new, pool, setup_if_needed};
 use std::env;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::pin::{pin, Pin};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -887,6 +890,106 @@ async fn it_sets_application_name() -> anyhow::Result<()> {
     let val: String = row.get("app_name");
 
     assert_eq!("some-name", &val);
+
+    Ok(())
+}
+
+#[sqlx_macros::test]
+async fn it_connects_with_ssl_mode_allow() -> anyhow::Result<()> {
+    sqlx_test::setup_if_needed();
+
+    let options: PgConnectOptions = env::var("DATABASE_URL")?.parse()?;
+
+    let accepts_non_tls = PgConnection::connect_with(&options.clone().ssl_mode(PgSslMode::Disable))
+        .await
+        .is_ok();
+
+    let mut conn = PgConnection::connect_with(&options.ssl_mode(PgSslMode::Allow)).await?;
+
+    let uses_tls: bool =
+        sqlx::query_scalar("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()")
+            .fetch_one(&mut conn)
+            .await?;
+
+    assert_eq!(uses_tls, !accepts_non_tls);
+
+    Ok(())
+}
+
+/// Starts a fake server with TLS turned off: it declines every `SSLRequest` and answers
+/// every startup message with an `ErrorResponse` carrying `code`.
+fn spawn_server_without_tls(code: &'static str) -> (u16, Arc<AtomicUsize>) {
+    fn serve(mut socket: TcpStream, code: &str) -> std::io::Result<()> {
+        const SSL_REQUEST_CODE: [u8; 4] = 80877103_u32.to_be_bytes();
+
+        let mut len = [0; 4];
+        socket.read_exact(&mut len)?;
+        let mut body = vec![0; u32::from_be_bytes(len) as usize - 4];
+        socket.read_exact(&mut body)?;
+
+        if body[..4] == SSL_REQUEST_CODE {
+            return socket.write_all(b"N");
+        }
+
+        let fields = format!("SFATAL\0VFATAL\0C{code}\0Mrejected by test server\0\0");
+        let mut response = vec![b'E'];
+        response.extend_from_slice(&(fields.len() as u32 + 4).to_be_bytes());
+        response.extend_from_slice(fields.as_bytes());
+        socket.write_all(&response)
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let connections = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&connections);
+
+    std::thread::spawn(move || {
+        for socket in listener.incoming().flatten() {
+            counter.fetch_add(1, Ordering::SeqCst);
+            let _ = serve(socket, code);
+        }
+    });
+
+    (port, connections)
+}
+
+async fn connect_with_ssl_mode_allow_to_server_without_tls(
+    code: &'static str,
+) -> (sqlx::Error, usize) {
+    let (port, connections) = spawn_server_without_tls(code);
+    let options = PgConnectOptions::new()
+        .host("127.0.0.1")
+        .port(port)
+        .ssl_mode(PgSslMode::Allow);
+
+    let err = PgConnection::connect_with(&options).await.unwrap_err();
+
+    (err, connections.load(Ordering::SeqCst))
+}
+
+#[sqlx_macros::test]
+async fn it_reports_the_non_tls_error_when_ssl_mode_allow_cannot_use_tls() -> anyhow::Result<()> {
+    let (err, _) = connect_with_ssl_mode_allow_to_server_without_tls("28P01").await;
+
+    assert_eq!(
+        err.as_database_error().and_then(|e| e.code()).as_deref(),
+        Some("28P01"),
+        "{err}"
+    );
+
+    Ok(())
+}
+
+#[sqlx_macros::test]
+async fn it_does_not_retry_ssl_mode_allow_while_the_server_is_starting_up() -> anyhow::Result<()> {
+    let (err, connections) = connect_with_ssl_mode_allow_to_server_without_tls("57P03").await;
+
+    assert_eq!(
+        err.as_database_error().and_then(|e| e.code()).as_deref(),
+        Some("57P03"),
+        "{err}"
+    );
+    assert_eq!(connections, 1);
 
     Ok(())
 }

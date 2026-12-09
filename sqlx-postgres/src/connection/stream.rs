@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::ops::{ControlFlow, Deref, DerefMut};
 use std::str::FromStr;
 
-use crate::connection::tls::MaybeUpgradeTls;
+use crate::connection::tls::{Encryption, MaybeUpgradeTls};
 use crate::error::Error;
 use crate::message::{
     BackendMessage, BackendMessageFormat, EncodeMessage, FrontendMessage, Notice, Notification,
@@ -40,16 +40,19 @@ pub struct PgStream {
 }
 
 impl PgStream {
-    pub(super) async fn connect(options: &PgConnectOptions) -> Result<Self, Error> {
+    pub(super) async fn connect(
+        options: &PgConnectOptions,
+        encryption: Encryption,
+    ) -> Result<Self, Error> {
         let socket_result = match options.make_socket_path() {
-            Some(ref path) => net::connect_uds(path, MaybeUpgradeTls(options)).await?,
+            Some(ref path) => net::connect_uds(path, MaybeUpgradeTls(options, encryption)).await?,
             None => {
                 net::connect_tcp(
                     options
                         .hostaddr
                         .map_or_else(|| (&options.host).into(), Into::into),
                     options.port,
-                    MaybeUpgradeTls(options),
+                    MaybeUpgradeTls(options, encryption),
                 )
                 .await?
             }

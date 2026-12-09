@@ -1,13 +1,15 @@
 use crate::HashMap;
 
 use crate::common::StatementCache;
+use crate::connection::tls::Encryption;
 use crate::connection::{sasl, stream::PgStream};
 use crate::error::Error;
 use crate::io::StatementId;
 use crate::message::{
     Authentication, BackendKeyData, BackendMessageFormat, Password, ReadyForQuery, Startup,
 };
-use crate::{PgConnectOptions, PgConnection};
+use crate::net::tls;
+use crate::{PgConnectOptions, PgConnection, PgSslMode};
 
 use super::PgConnectionInner;
 
@@ -15,9 +17,45 @@ use super::PgConnectionInner;
 // https://www.postgresql.org/docs/current/protocol-flow.html#id-1.10.5.7.11
 
 impl PgConnection {
-    pub(crate) async fn establish(options: &PgConnectOptions) -> Result<Self, Error> {
-        // Upgrade to TLS if we were asked to and the server supports it
-        let mut stream = PgStream::connect(options).await?;
+    // https://www.postgresql.org/docs/current/libpq-ssl.html#LIBPQ-SSL-SSLMODE-STATEMENTS
+    async fn authenticate_with_ssl_mode(options: &PgConnectOptions) -> Result<PgStream, Error> {
+        let encryption = match options.ssl_options.ssl_mode {
+            PgSslMode::Disable => Encryption::Off,
+            PgSslMode::Allow => return Self::authenticate_with_ssl_mode_allow(options).await,
+            PgSslMode::Prefer => Encryption::IfOffered,
+            PgSslMode::Require | PgSslMode::VerifyCa | PgSslMode::VerifyFull => {
+                Encryption::Required
+            }
+        };
+
+        Self::authenticate(options, encryption).await
+    }
+
+    /// Like libpq, retries with TLS when the server rejects the non-TLS connection before
+    /// authentication completes, e.g. when `pg_hba.conf` only has `hostssl` entries.
+    async fn authenticate_with_ssl_mode_allow(
+        options: &PgConnectOptions,
+    ) -> Result<PgStream, Error> {
+        let rejection = match Self::authenticate(options, Encryption::Off).await {
+            // libpq does not retry `cannot_connect_now`, since the server is still starting up
+            Err(Error::Database(e)) if tls::available() && e.code().as_deref() != Some("57P03") => {
+                e
+            }
+            res => return res,
+        };
+
+        match Self::authenticate(options, Encryption::Required).await {
+            res @ (Ok(_) | Err(Error::Database(_))) => res,
+            // TLS never reached the server, so the non-TLS rejection is the one that explains it
+            Err(_) => Err(Error::Database(rejection)),
+        }
+    }
+
+    async fn authenticate(
+        options: &PgConnectOptions,
+        encryption: Encryption,
+    ) -> Result<PgStream, Error> {
+        let mut stream = PgStream::connect(options, encryption).await?;
 
         // To begin a session, a frontend opens a connection to the server
         // and sends a startup message.
@@ -58,6 +96,56 @@ impl PgConnection {
         // provisionally acceptable, and what additional
         // authentication is required (if any).
 
+        loop {
+            match stream.recv_expect().await? {
+                Authentication::Ok => {
+                    // the authentication exchange is successfully completed
+                    return Ok(stream);
+                }
+
+                Authentication::CleartextPassword => {
+                    // The frontend must now send a [PasswordMessage] containing the
+                    // password in clear-text form.
+
+                    stream
+                        .send(Password::Cleartext(
+                            options.password.as_deref().unwrap_or_default(),
+                        ))
+                        .await?;
+                }
+
+                Authentication::Md5Password(body) => {
+                    // The frontend must now send a [PasswordMessage] containing the
+                    // password (with user name) encrypted via MD5, then encrypted again
+                    // using the 4-byte random salt specified in the
+                    // [AuthenticationMD5Password] message.
+
+                    stream
+                        .send(Password::Md5 {
+                            username: &options.username,
+                            password: options.password.as_deref().unwrap_or_default(),
+                            salt: body.salt,
+                        })
+                        .await?;
+                }
+
+                Authentication::Sasl(body) => {
+                    sasl::authenticate(&mut stream, options, body).await?;
+                }
+
+                method => {
+                    return Err(err_protocol!(
+                        "unsupported authentication method: {:?}",
+                        method
+                    ));
+                }
+            }
+        }
+    }
+
+    pub(crate) async fn establish(options: &PgConnectOptions) -> Result<Self, Error> {
+        let mut stream = Self::authenticate_with_ssl_mode(options).await?;
+
         let mut process_id = 0;
         let mut secret_key = 0;
         let transaction_status;
@@ -65,50 +153,6 @@ impl PgConnection {
         loop {
             let message = stream.recv().await?;
             match message.format {
-                BackendMessageFormat::Authentication => match message.decode()? {
-                    Authentication::Ok => {
-                        // the authentication exchange is successfully completed
-                        // do nothing; no more information is required to continue
-                    }
-
-                    Authentication::CleartextPassword => {
-                        // The frontend must now send a [PasswordMessage] containing the
-                        // password in clear-text form.
-
-                        stream
-                            .send(Password::Cleartext(
-                                options.password.as_deref().unwrap_or_default(),
-                            ))
-                            .await?;
-                    }
-
-                    Authentication::Md5Password(body) => {
-                        // The frontend must now send a [PasswordMessage] containing the
-                        // password (with user name) encrypted via MD5, then encrypted again
-                        // using the 4-byte random salt specified in the
-                        // [AuthenticationMD5Password] message.
-
-                        stream
-                            .send(Password::Md5 {
-                                username: &options.username,
-                                password: options.password.as_deref().unwrap_or_default(),
-                                salt: body.salt,
-                            })
-                            .await?;
-                    }
-
-                    Authentication::Sasl(body) => {
-                        sasl::authenticate(&mut stream, options, body).await?;
-                    }
-
-                    method => {
-                        return Err(err_protocol!(
-                            "unsupported authentication method: {:?}",
-                            method
-                        ));
-                    }
-                },
-
                 BackendMessageFormat::BackendKeyData => {
                     // provides secret-key data that the frontend must save if it wants to be
                     // able to issue cancel requests later
