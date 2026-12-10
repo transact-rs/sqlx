@@ -22,6 +22,19 @@ impl SqliteConnectOptions {
             options.shared_cache = true;
             let seqno = IN_MEMORY_DB_SEQ.fetch_add(1, Ordering::Relaxed);
             options.filename = Cow::Owned(PathBuf::from(format!("file:sqlx-in-memory-{seqno}")));
+        } else if !options.in_memory
+            && database
+                .strip_prefix("file%3Asqlx-in-memory-")
+                .is_some_and(|seqno| !seqno.is_empty() && seqno.bytes().all(|b| b.is_ascii_digit()))
+        {
+            // `build_url()` percent-encodes the generated in-memory filename
+            // (`file:sqlx-in-memory-N`); decode it back so that
+            // `from_url(to_url_lossy())` round-trips it (and the
+            // `mode=memory&cache=shared` query params set below).
+            let seqno = database.strip_prefix("file%3Asqlx-in-memory-").unwrap();
+            options.in_memory = true;
+            options.shared_cache = true;
+            options.filename = Cow::Owned(PathBuf::from(format!("file:sqlx-in-memory-{seqno}")));
         } else {
             // % decode to allow for `?` or `#` in the filename
             options.filename = Cow::Owned(
@@ -116,21 +129,48 @@ impl SqliteConnectOptions {
     }
 
     pub(crate) fn build_url(&self) -> Url {
-        // https://url.spec.whatwg.org/#path-percent-encode-set
-        static PATH_ENCODE_SET: AsciiSet = percent_encoding::CONTROLS
-            .add(b' ')
-            .add(b'"')
-            .add(b'#')
-            .add(b'<')
-            .add(b'>')
-            .add(b'?')
-            .add(b'`')
-            .add(b'{')
-            .add(b'}');
+        // Percent-encode the entire filename as a single URL path segment.
+        //
+        // `Url::parse("sqlite://<filename>")` puts `<filename>` in the
+        // authority (host) position, so any byte that is not valid in a
+        // host, or that has structural meaning there (`:`, `@`, `[`, `]`,
+        // `\`, `|`, `%`, ...), either fails to parse or is silently
+        // reinterpreted (see https://github.com/transact-rs/sqlx/issues/4582).
+        // WHATWG path normalization would also collapse `.`/`..` segments
+        // and decode `%2e` forms, corrupting relative paths.
+        //
+        // Encoding the whole filename as one segment avoids both: the
+        // encoded text contains only host-safe characters, `/` cannot
+        // introduce segments for the parser to normalize, and
+        // `from_db_and_params()` percent-decodes it back to the original
+        // filename. This is intentionally *not* a WHATWG path; the text
+        // after `sqlite://` is decoded by our own parser, not by `Url`.
+        //
+        // Keep the RFC 3986 unreserved characters plus the `sub-delims`
+        // that are safe in a host (`!$&'()*+,;=`), so common filenames
+        // stay readable: e.g. `test.db`, `data.db`, `a,b.db`.
+        // Everything else is encoded, including `/`, `\\`, `:`, `@`,
+        // `[`, `]`, `|`, `%`, `?`, `#`, and non-ASCII bytes.
+        static FILENAME_ENCODE_SET: AsciiSet = percent_encoding::NON_ALPHANUMERIC
+            .remove(b'-')
+            .remove(b'.')
+            .remove(b'_')
+            .remove(b'~')
+            .remove(b'!')
+            .remove(b'$')
+            .remove(b'&')
+            .remove(b'\'')
+            .remove(b'(')
+            .remove(b')')
+            .remove(b'*')
+            .remove(b'+')
+            .remove(b',')
+            .remove(b';')
+            .remove(b'=');
 
         let filename_encoded = percent_encode(
             self.filename.as_os_str().as_encoded_bytes(),
-            &PATH_ENCODE_SET,
+            &FILENAME_ENCODE_SET,
         );
 
         let mut url = Url::parse(&format!("sqlite://{filename_encoded}"))
@@ -226,6 +266,97 @@ fn it_returns_the_parsed_url() -> Result<(), Error> {
 
     let expected_url = Url::parse(url).unwrap();
     assert_eq!(options.build_url(), expected_url);
+
+    Ok(())
+}
+
+#[test]
+fn test_to_url_lossy_round_trips_filename() -> Result<(), Error> {
+    use sqlx_core::connection::ConnectOptions;
+
+    // Table from https://github.com/transact-rs/sqlx/issues/4582,
+    // plus additional filenames exercising the same failure modes.
+    let filenames = [
+        ":memory:",
+        r"C:\app\database.sqlite",
+        "C:/app/database.sqlite",
+        r"storage\app\database.sqlite",
+        r"\\server\share\database.sqlite",
+        "a|b.db",
+        "[1].db",
+        "a%41.db",
+        "a b.db",
+        "a?b#c.db",
+        "a@b.db",
+        "caf\u{e9}.db",
+        "../db.sqlite",
+        "a/./b.db",
+        "a/../b.db",
+        "/abs/path.db",
+        "a//b.db",
+    ];
+
+    for filename in filenames {
+        let options = SqliteConnectOptions::new().filename(filename);
+
+        // Must not panic (previously: EmptyHost, InvalidPort,
+        // InvalidDomainCharacter, InvalidIpv6Address).
+        let url = options.to_url_lossy();
+
+        let back = SqliteConnectOptions::from_url(&url)?;
+
+        assert_eq!(
+            back.get_filename(),
+            options.get_filename(),
+            "filename {filename:?} round-tripped via {url}"
+        );
+        assert_eq!(
+            back.in_memory, options.in_memory,
+            "in_memory for {filename:?}"
+        );
+        assert_eq!(
+            back.read_only, options.read_only,
+            "read_only for {filename:?}"
+        );
+        assert_eq!(
+            back.create_if_missing, options.create_if_missing,
+            "create_if_missing for {filename:?}"
+        );
+        assert_eq!(
+            back.shared_cache, options.shared_cache,
+            "shared_cache for {filename:?}"
+        );
+    }
+
+    // The generated `file:sqlx-in-memory-N` filename is reserved: a literal
+    // file with that name set via `.filename()` (with `in_memory == false`)
+    // round-trips to the same filename but revives as an in-memory database,
+    // because the two are indistinguishable in the encoded URL. The
+    // important direction — a generated in-memory name round-tripping to
+    // an in-memory database — is covered by `test_to_url_lossy_in_memory`.
+    let literal = SqliteConnectOptions::new().filename("file:sqlx-in-memory-0");
+    let back = SqliteConnectOptions::from_url(&literal.to_url_lossy())?;
+    assert_eq!(back.get_filename(), literal.get_filename());
+    assert!(back.in_memory);
+
+    Ok(())
+}
+
+#[test]
+fn test_to_url_lossy_in_memory() -> Result<(), Error> {
+    use sqlx_core::connection::ConnectOptions;
+
+    // The generated `file:sqlx-in-memory-N` filename contains a raw `:`,
+    // which used to panic in `to_url_lossy()` (see #4327).
+    let options: SqliteConnectOptions = "sqlite::memory:".parse()?;
+    assert!(options.in_memory);
+
+    let url = options.to_url_lossy();
+    let back = SqliteConnectOptions::from_url(&url)?;
+
+    assert_eq!(back.get_filename(), options.get_filename());
+    assert!(back.in_memory);
+    assert!(back.shared_cache);
 
     Ok(())
 }
