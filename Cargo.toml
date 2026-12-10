@@ -480,3 +480,8 @@ required-features = ["postgres", "macros", "migrate"]
 name = "postgres-any"
 path = "tests/postgres/any.rs"
 required-features = ["postgres", "any"]
+
+[[test]]
+name = "postgres-listener-reconnect"
+path = "tests/postgres/listener_reconnect.rs"
+required-features = ["postgres", "runtime-tokio"]
