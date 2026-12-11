@@ -1,7 +1,6 @@
 use crate::any::AnyConnection;
 use crate::connection::{ConnectOptions, LogSettings};
 use crate::error::Error;
-use crate::net::tls;
 use log::LevelFilter;
 use std::future::Future;
 use std::str::FromStr;
@@ -64,7 +63,7 @@ impl ConnectOptions for AnyConnectOptions {
             let mut url = self.database_url.clone();
 
             url.query_pairs_mut()
-                .append_pair(tls::DANGER_CUSTOM_RUSTLS_CONFIG, "true");
+                .append_pair(crate::net::tls::DANGER_CUSTOM_RUSTLS_CONFIG, "true");
 
             return url;
         }
