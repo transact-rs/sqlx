@@ -1,6 +1,7 @@
 use crate::error::Error;
 use crate::{PgConnectOptions, PgSslMode};
 use sqlx_core::common::is_truthy_bool;
+use sqlx_core::net::tls;
 use sqlx_core::percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
 use sqlx_core::Url;
 use std::net::IpAddr;
@@ -62,7 +63,7 @@ impl PgConnectOptions {
 
                 "sslkey" | "ssl-key" => options = options.ssl_client_key(&*value),
 
-                "danger-custom-rustls-config" => {
+                tls::DANGER_CUSTOM_RUSTLS_CONFIG => {
                     options.ssl.options_mut().danger_custom_rustls_config = is_truthy_bool(&value);
                 }
 
@@ -174,7 +175,7 @@ impl PgConnectOptions {
         // Signal that a custom `rustls::ClientConfig` was previously set
         // and that any `PgConnectOptions` built from this URL should also have one set.
         if self.ssl.options().danger_custom_rustls_config {
-            url_query.append_pair("danger-custom-rustls-config", "true");
+            url_query.append_pair(tls::DANGER_CUSTOM_RUSTLS_CONFIG, "true");
         }
 
         url_query.append_pair(

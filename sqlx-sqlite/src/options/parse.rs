@@ -1,13 +1,13 @@
+use crate::net::tls;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use percent_encoding::{percent_decode_str, percent_encode, AsciiSet};
-use url::Url;
-
 use crate::error::Error;
 use crate::SqliteConnectOptions;
+use percent_encoding::{percent_decode_str, percent_encode, AsciiSet};
+use url::Url;
 
 // https://www.sqlite.org/uri.html
 
@@ -101,6 +101,10 @@ impl SqliteConnectOptions {
                     },
 
                     "vfs" => options.vfs = Some(Cow::Owned(value.into_owned())),
+
+                    // Ignore `danger-custom-rustls-config=true` because TLS is irrelevant.
+                    // This may be included by `AnyConnectOptions::to_url_lossy()`.
+                    tls::DANGER_CUSTOM_RUSTLS_CONFIG => (),
 
                     _ => {
                         return Err(Error::Configuration(

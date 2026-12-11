@@ -18,6 +18,8 @@ pub use tls_rustls::RustlsConnector;
 
 mod util;
 
+pub const DANGER_CUSTOM_RUSTLS_CONFIG: &str = "danger-custom-rustls-config";
+
 /// X.509 Certificate input, either a file path or a PEM encoded inline certificate(s).
 #[derive(Clone, Debug)]
 pub enum CertificateInput {
