@@ -152,6 +152,19 @@ impl<Opts> WithCachedTlsConnector<Opts> {
         self.connector.get_or_init(init)
     }
 
+    pub async fn get_connector_or_try_init(
+        &self,
+        init: impl AsyncFnOnce(&Opts) -> Result<TlsConnector, Error>,
+    ) -> Result<&TlsConnector, Error> {
+        if let Some(connector) = self.connector.get() {
+            return Ok(connector);
+        }
+
+        let connector = init(&self.options).await?;
+
+        Ok(self.connector.get_or_init(|| connector))
+    }
+
     pub fn set_connector(&mut self, connector: TlsConnector) {
         *Arc::make_mut(&mut self.connector) = connector.into();
     }

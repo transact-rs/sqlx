@@ -104,6 +104,8 @@ pub(crate) struct SslOptions {
 
     #[cfg(feature = "_tls-rustls")]
     pub(crate) rustls_crypto_provider: Option<Arc<rustls::crypto::CryptoProvider>>,
+    #[cfg(feature = "_tls-rustls")]
+    pub(crate) rustls_config: Option<Arc<rustls::ClientConfig>>,
 }
 
 impl MySqlConnectOptions {
@@ -131,6 +133,9 @@ impl MySqlConnectOptions {
 
                 #[cfg(feature = "_tls-rustls")]
                 rustls_crypto_provider: None,
+
+                #[cfg(feature = "_tls-rustls")]
+                rustls_config: None,
             }),
 
             statement_cache_capacity: 100,
@@ -486,17 +491,11 @@ impl MySqlConnectOptions {
     /// [`rustls-platform-verifier`]: https://docs.rs/rustls-platform-verifier/latest/rustls_platform_verifier/
     #[cfg(feature = "_tls-rustls")]
     pub fn rustls_config(mut self, config: impl Into<Arc<rustls::ClientConfig>>) -> Self {
-        use sqlx_core::net::tls::RustlsConnector;
-
         self.ssl.options_mut().danger_custom_rustls_config = true;
 
-        // Directly set the connector since no further initialization is required.
-        self.ssl.set_connector(
-            RustlsConnector {
-                config: config.into(),
-            }
-            .into(),
-        );
+        // Considered setting the connector directly,
+        // but any SSL setters after this would immediately override it.
+        self.ssl.options_mut().rustls_config = Some(config.into());
 
         self
     }
