@@ -116,10 +116,10 @@ pub async fn connector(tls_config: TlsConfig<'_>) -> Result<RustlsConnector, Err
         None => default_crypto_provider()?,
     };
 
-    // Unwrapping is safe here because we use a default provider.
     let config = ClientConfig::builder_with_provider(provider.clone())
+        // May error if a custom `CryptoProvider` doesn't include the required cipher suites.
         .with_safe_default_protocol_versions()
-        .unwrap();
+        .map_err(Error::tls)?;
 
     // authentication using user's key and its associated certificate
     let user_auth = match (tls_config.client_cert_path, tls_config.client_key_path) {
