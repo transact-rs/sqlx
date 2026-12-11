@@ -197,7 +197,6 @@ for a new runtime.
 <details>
 <summary><h4>TLS Backends</h4></summary>
 
-
 SQLx supports TLS through platform APIs with [`native-tls`] or through [`rustls`].
 
 -   `tls-native-tls`: use the [`native-tls`] TLS backend.
@@ -270,7 +269,9 @@ The `tls-native-tls` feature uses the platform's native CA certificates by defau
 **Temporary features** have been added that will be deleted in 0.10 once their existing counterparts are changed:
 
 -  `tls-rustls-base`: enable the [`rustls`] TLS backend _without_ configuring a crypto provider or TLS roots. 
-    * Requires a process-global crypto provider to be installed with [`CryptoProvider::install_default()`]
+    * Requires an explicit crypto provider to be passed with `{MySql,Pg}ConnectOptions::rustls_crypto_provider()`
+      or a fully built `rustls::ClientConfig` with `::rustls_config()`.
+    * The process-global provider is explicitly ignored because the entire API will be deleted in RusTLS 0.24.
     * Will be folded into `tls-rustls` in 0.10.
 
 - `tls-rustls-aws-lc-rs-no-roots`: enable the [`aws-lc-rs`] crypto provider _without_ configuring TLS roots.
@@ -294,7 +295,6 @@ The `tls-native-tls` feature uses the platform's native CA certificates by defau
 [`rustls-native-certs`]: https://docs.rs/rustls-native-certs
 [`webpki-roots`]: https://docs.rs/webpki-roots
 
-[`CryptoProvider::install_default()`]: https://docs.rs/rustls/latest/rustls/crypto/struct.CryptoProvider.html#method.install_default
 </details>
 
 > [!WARNING]
