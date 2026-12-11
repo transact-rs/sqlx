@@ -453,7 +453,7 @@ required-features = ["mysql", "macros", "migrate"]
 [[test]]
 name = "mysql-rustls"
 path = "tests/mysql/rustls.rs"
-required-features = ["mysql"]
+required-features = ["mysql", "tls-rustls-base"]
 
 [[test]]
 name = "mysql-rustsec"
