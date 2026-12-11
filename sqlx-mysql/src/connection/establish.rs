@@ -9,23 +9,27 @@ use crate::protocol::Capabilities;
 use crate::{MySqlConnectOptions, MySqlConnection, MySqlSslMode};
 use bytes::buf::Buf;
 use bytes::Bytes;
+use cfg_if::cfg_if;
 
 impl MySqlConnection {
     pub(crate) async fn establish(options: &MySqlConnectOptions) -> Result<Self, Error> {
         if options.ssl.options().danger_custom_rustls_config {
-            #[cfg(feature = "_tls-rustls")]
-            if options.ssl.get_connector().is_none() {
-                return Err(Error::config(
-                    "Database URL requires a custom `rustls::ClientConfig` to be set \
-                         on `MySqlConnectOptions` (signaled by `danger-custom-rustls-config=true)",
-                ));
+            cfg_if! {
+                if #[cfg(feature = "_tls-rustls")] {
+                    if options.ssl.options().rustls_config.is_none() {
+                        return Err(Error::config(
+                            "Database URL requires a custom `rustls::ClientConfig` to be set \
+                             on `MySqlConnectOptions` (signaled by `danger-custom-rustls-config=true)",
+                        ));
+                    }
+                } else {
+                    return Err(Error::config(
+                        "Database URL requires a custom `rustls::ClientConfig` to be set \
+                         on `MySqlConnectOptions` (signaled by `danger-custom-rustls-config=true); \
+                         this requires one of the `tls-rustls` features to be enabled",
+                    ));
+                }
             }
-
-            return Err(Error::config(
-                "Database URL requires a custom `rustls::ClientConfig` to be set \
-                     on `MySqlConnectOptions` (signaled by `danger-custom-rustls-config=true); \
-                     this requires one of the `tls-rustls` features to be enabled",
-            ));
         }
 
         let do_handshake = DoHandshake::new(options)?;
