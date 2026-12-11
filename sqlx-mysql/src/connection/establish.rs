@@ -9,9 +9,29 @@ use crate::protocol::Capabilities;
 use crate::{MySqlConnectOptions, MySqlConnection, MySqlSslMode};
 use bytes::buf::Buf;
 use bytes::Bytes;
+use cfg_if::cfg_if;
 
 impl MySqlConnection {
     pub(crate) async fn establish(options: &MySqlConnectOptions) -> Result<Self, Error> {
+        if options.ssl.options().danger_custom_rustls_config {
+            cfg_if! {
+                if #[cfg(feature = "_tls-rustls")] {
+                    if options.ssl.options().rustls_config.is_none() {
+                        return Err(Error::config(
+                            "Database URL requires a custom `rustls::ClientConfig` to be set \
+                             on `MySqlConnectOptions` (signaled by `danger-custom-rustls-config=true`)",
+                        ));
+                    }
+                } else {
+                    return Err(Error::config(
+                        "Database URL requires a custom `rustls::ClientConfig` to be set \
+                         on `MySqlConnectOptions` (signaled by `danger-custom-rustls-config=true`); \
+                         this requires one of the `tls-rustls` features to be enabled",
+                    ));
+                }
+            }
+        }
+
         let do_handshake = DoHandshake::new(options)?;
 
         let handshake = match &options.socket {
@@ -43,7 +63,7 @@ impl<'a> DoHandshake<'a> {
     fn new(options: &'a MySqlConnectOptions) -> Result<Self, Error> {
         if options.enable_cleartext_plugin
             && matches!(
-                options.ssl_options.ssl_mode,
+                options.ssl.options().ssl_mode,
                 MySqlSslMode::Disabled | MySqlSslMode::Preferred
             )
         {

@@ -1,11 +1,11 @@
-use std::io;
-
 use crate::error::Error;
-use crate::net::tls::{self, TlsConfig};
-use crate::net::{Socket, SocketIntoBox, WithSocket};
-
 use crate::message::SslRequest;
+use crate::net::tls::{self};
+use crate::net::{Socket, SocketIntoBox, WithSocket};
+use crate::options::SslOptions;
 use crate::{PgConnectOptions, PgSslMode};
+use sqlx_core::net::tls::{TlsConfig, TlsConnector};
+use std::io;
 
 pub struct MaybeUpgradeTls<'a>(pub &'a PgConnectOptions);
 
@@ -22,7 +22,7 @@ async fn maybe_upgrade<S: Socket>(
     options: &PgConnectOptions,
 ) -> Result<Box<dyn Socket>, Error> {
     // https://www.postgresql.org/docs/12/libpq-ssl.html#LIBPQ-SSL-SSLMODE-STATEMENTS
-    match options.ssl_options.ssl_mode {
+    match options.ssl.options().ssl_mode {
         // FIXME: Implement ALLOW
         PgSslMode::Allow | PgSslMode::Disable => return Ok(Box::new(socket)),
 
@@ -47,29 +47,10 @@ async fn maybe_upgrade<S: Socket>(
         }
     }
 
-    let connector = if let Some(c) = options.ssl_options.cached_connector.get() {
-        c
-    } else {
-        let accept_invalid_certs = !matches!(
-            options.ssl_options.ssl_mode,
-            PgSslMode::VerifyCa | PgSslMode::VerifyFull
-        );
-        let accept_invalid_hostnames =
-            !matches!(options.ssl_options.ssl_mode, PgSslMode::VerifyFull);
-
-        let config = TlsConfig {
-            accept_invalid_certs,
-            accept_invalid_hostnames,
-            root_cert_path: options.ssl_options.ssl_root_cert.as_ref(),
-            client_cert_path: options.ssl_options.ssl_client_cert.as_ref(),
-            client_key_path: options.ssl_options.ssl_client_key.as_ref(),
-        };
-        let connector = tls::connector(config).await?;
-        options
-            .ssl_options
-            .cached_connector
-            .get_or_init(|| connector)
-    };
+    let connector = options
+        .ssl
+        .get_connector_or_try_init(make_tls_connector)
+        .await?;
 
     tls::handshake(socket, options.host.stripped(), connector, SocketIntoBox).await
 }
@@ -111,6 +92,37 @@ async fn request_upgrade(
             other
         )),
     }
+}
+
+async fn make_tls_connector(ssl_options: &SslOptions) -> Result<TlsConnector, Error> {
+    #[cfg(feature = "_tls-rustls")]
+    if let Some(config) = ssl_options.rustls_config.clone() {
+        return Ok(tls::RustlsConnector { config }.into());
+    }
+
+    let accept_invalid_certs = match (ssl_options.ssl_mode, &ssl_options.ssl_root_cert) {
+        (PgSslMode::VerifyCa | PgSslMode::VerifyFull, _) => false,
+        // https://github.com/transact-rs/sqlx/issues/879
+        (PgSslMode::Require, Some(_)) => false,
+        // For `prefer` or `require` without a root CA,
+        // an encrypted connection is better than a plaintext one.
+        _ => true,
+    };
+
+    let accept_invalid_hostnames = !matches!(ssl_options.ssl_mode, PgSslMode::VerifyFull);
+
+    let tls_config = TlsConfig {
+        accept_invalid_certs,
+        accept_invalid_hostnames,
+        root_cert_path: ssl_options.ssl_root_cert.as_ref(),
+        client_cert_path: ssl_options.ssl_client_cert.as_ref(),
+        client_key_path: ssl_options.ssl_client_key.as_ref(),
+        include_builtin_roots: ssl_options.include_builtin_roots,
+        #[cfg(feature = "_tls-rustls")]
+        rustls_crypto_provider: ssl_options.rustls_crypto_provider.as_ref(),
+    };
+
+    tls::connector(tls_config).await
 }
 
 #[cfg(test)]

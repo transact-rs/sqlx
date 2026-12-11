@@ -48,12 +48,21 @@ pub async fn connector(config: TlsConfig<'_>) -> crate::Result<NativeTlsConnecto
     let mut builder = native_tls::TlsConnector::builder();
 
     builder
+        .disable_built_in_roots(!config.should_include_roots())
         .danger_accept_invalid_certs(config.accept_invalid_certs)
         .danger_accept_invalid_hostnames(config.accept_invalid_hostnames);
 
     if let Some(root_cert_path) = config.root_cert_path {
         let data = root_cert_path.data().await?;
-        builder.add_root_certificate(native_tls::Certificate::from_pem(&data).map_err(Error::tls)?);
+
+        let certs = native_tls::Certificate::stack_from_pem(&data)
+            .map_err(|e| Error::tls(format!("Invalid root certificate {root_cert_path}: {e}")))?;
+
+        for cert in certs {
+            builder.add_root_certificate(cert);
+        }
+    } else {
+        config.error_if_roots_required()?;
     }
 
     // authentication using user's key-file and its associated certificate
