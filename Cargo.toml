@@ -451,6 +451,11 @@ path = "tests/mysql/migrate.rs"
 required-features = ["mysql", "macros", "migrate"]
 
 [[test]]
+name = "mysql-rustls"
+path = "tests/mysql/rustls.rs"
+required-features = ["mysql"]
+
+[[test]]
 name = "mysql-rustsec"
 path = "tests/mysql/rustsec.rs"
 required-features = ["mysql"]
