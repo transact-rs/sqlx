@@ -57,6 +57,17 @@ impl ConnectOptions for AnyConnectOptions {
     }
 
     fn to_url_lossy(&self) -> Url {
+        // Ensure `danger-custom-rustls-config=true` is added to the URL.
+        #[cfg(feature = "_tls-rustls")]
+        if self.rustls_config.is_some() {
+            let mut url = self.database_url.clone();
+
+            url.query_pairs_mut()
+                .append_pair("danger-custom-rustls-config", "true");
+
+            return url;
+        }
+
         self.database_url.clone()
     }
 
