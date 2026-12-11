@@ -19,13 +19,13 @@ impl MySqlConnection {
                     if options.ssl.options().rustls_config.is_none() {
                         return Err(Error::config(
                             "Database URL requires a custom `rustls::ClientConfig` to be set \
-                             on `MySqlConnectOptions` (signaled by `danger-custom-rustls-config=true)",
+                             on `MySqlConnectOptions` (signaled by `danger-custom-rustls-config=true`)",
                         ));
                     }
                 } else {
                     return Err(Error::config(
                         "Database URL requires a custom `rustls::ClientConfig` to be set \
-                         on `MySqlConnectOptions` (signaled by `danger-custom-rustls-config=true); \
+                         on `MySqlConnectOptions` (signaled by `danger-custom-rustls-config=true`); \
                          this requires one of the `tls-rustls` features to be enabled",
                     ));
                 }
