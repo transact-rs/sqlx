@@ -1,5 +1,5 @@
 use sqlx_core::connection::ConnectOptions;
-use sqlx_postgres::MySqlConnectOptions;
+use sqlx_mysql::MySqlConnectOptions;
 use sqlx_test::setup_if_needed;
 
 #[sqlx_macros::test]
