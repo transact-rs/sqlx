@@ -160,9 +160,8 @@ pub async fn connector(tls_config: TlsConfig<'_>) -> Result<RustlsConnector, Err
             let data = ca.data().await?;
 
             for result in CertificateDer::pem_slice_iter(&data) {
-                let Ok(cert) = result else {
-                    return Err(Error::Tls(format!("Invalid certificate {ca}").into()));
-                };
+                let cert = result
+                    .map_err(|e| Error::tls(format!("Invalid root certificate {ca}: {e}")))?;
 
                 cert_store.add(cert).map_err(|err| Error::Tls(err.into()))?;
             }
