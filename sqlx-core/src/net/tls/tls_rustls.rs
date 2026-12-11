@@ -142,7 +142,7 @@ pub async fn connector(tls_config: TlsConfig<'_>) -> Result<RustlsConnector, Err
         }
     };
 
-    let config = if tls_config.accept_invalid_certs {
+    let mut config = if tls_config.accept_invalid_certs {
         if let Some(user_auth) = user_auth {
             config
                 .dangerous()
@@ -198,6 +198,10 @@ pub async fn connector(tls_config: TlsConfig<'_>) -> Result<RustlsConnector, Err
                 .with_no_client_auth()
         }
     };
+
+    // Disable TLS session resumption so a cached ClientConfig reused across pooled
+    // connections does not send peer-bound session tickets to multi-instance TLS proxies.
+    config.resumption = rustls::client::Resumption::disabled();
 
     Ok(RustlsConnector {
         config: Arc::new(config),
