@@ -9,10 +9,11 @@ pub enum PgSslMode {
     /// Only try a non-SSL (plaintext) connection.
     Disable,
 
-    /// First try a non-SSL (plaintext) connection; if that fails, try an SSL connection.
+    /// Alias of `Prefer`. Exists only for compatibility with `sslmode=allow` URLs.
     ///
-    /// # Note: Not Implemented
-    /// As currently implemented, this functions the same as `Disable` (plaintext only).
+    /// # Note: `libpq` Behavior Not Implemented
+    /// As currently implemented, this functions the same as `Prefer` (try TLS, then plaintext).
+    /// If plaintext is preferred for testing, use `Disable` instead.
     ///
     /// Modern applications should default to `Prefer` or stronger if SSL/TLS is desired.
     /// There is little reason to implement this option as it was designed.

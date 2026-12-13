@@ -23,10 +23,9 @@ async fn maybe_upgrade<S: Socket>(
 ) -> Result<Box<dyn Socket>, Error> {
     // https://www.postgresql.org/docs/12/libpq-ssl.html#LIBPQ-SSL-SSLMODE-STATEMENTS
     match options.ssl.options().ssl_mode {
-        // FIXME: Implement ALLOW
-        PgSslMode::Allow | PgSslMode::Disable => return Ok(Box::new(socket)),
+        PgSslMode::Disable => return Ok(Box::new(socket)),
 
-        PgSslMode::Prefer => {
+        PgSslMode::Allow | PgSslMode::Prefer => {
             if !tls::available() {
                 return Ok(Box::new(socket));
             }
