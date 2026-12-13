@@ -1,10 +1,12 @@
 use std::borrow::Cow;
 use std::env::var;
 use std::fmt::{self, Display, Write};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use sqlx_core::net::tls::TlsConnector;
+use sqlx_core::net::UrlHost;
 pub use ssl_mode::PgSslMode;
 
 use crate::{connection::LogSettings, net::tls::CertificateInput};
@@ -17,8 +19,9 @@ mod ssl_mode;
 #[doc = include_str!("doc.md")]
 #[derive(Debug, Clone)]
 pub struct PgConnectOptions {
-    pub(crate) host: String,
+    pub(crate) host: UrlHost,
     pub(crate) port: u16,
+    pub(crate) hostaddr: Option<IpAddr>,
     pub(crate) socket: Option<PathBuf>,
     pub(crate) username: String,
     pub(crate) password: Option<String>,
@@ -67,10 +70,7 @@ impl PgConnectOptions {
             .and_then(|v| v.parse().ok())
             .unwrap_or(5432);
 
-        let host = var("PGHOSTADDR")
-            .ok()
-            .or_else(|| var("PGHOST").ok())
-            .unwrap_or_else(|| default_host(port));
+        let host = var("PGHOST").ok().unwrap_or_else(|| default_host(port));
 
         let username = if let Ok(username) = var("PGUSER") {
             username
@@ -85,7 +85,10 @@ impl PgConnectOptions {
 
         PgConnectOptions {
             port,
-            host,
+            host: host.into(),
+            hostaddr: var("PGHOSTADDR")
+                .ok()
+                .and_then(|hostaddr| hostaddr.parse().ok()),
             socket: None,
             username,
             password: var("PGPASSWORD").ok(),
@@ -114,7 +117,7 @@ impl PgConnectOptions {
     pub(crate) fn apply_pgpass(mut self) -> Self {
         if self.password.is_none() {
             self.password = pgpass::load_password(
-                &self.host,
+                self.host.original(),
                 self.port,
                 &self.username,
                 self.database.as_deref(),
@@ -141,7 +144,7 @@ impl PgConnectOptions {
     ///     .host("localhost");
     /// ```
     pub fn host(mut self, host: &str) -> Self {
-        host.clone_into(&mut self.host);
+        self.host.set(host);
         self
     }
 
@@ -158,6 +161,23 @@ impl PgConnectOptions {
     /// ```
     pub fn port(mut self, port: u16) -> Self {
         self.port = port;
+        self
+    }
+
+    /// Override hostname resolution with a preset IP address.
+    ///
+    /// [`Self::host()`] is still used for TLS server name identification (SNI) if
+    /// [`Self::ssl_mode()`] is [`PgSslMode::VerifyFull`].
+    ///
+    /// This avoids DNS lookup overhead if the server IP is already known,
+    /// allows connecting to a host through a proxy,
+    /// or allows using SNI when connecting to a host that is not listed in DNS.
+    ///
+    /// Defaults to `None`.
+    ///
+    /// Has no effect if [`Self::socket()`] is set.
+    pub fn hostaddr(mut self, hostaddr: impl Into<IpAddr>) -> Self {
+        self.hostaddr = Some(hostaddr.into());
         self
     }
 
@@ -475,14 +495,14 @@ impl PgConnectOptions {
 
     /// We try using a socket if hostname starts with `/` or if socket parameter
     /// is specified.
-    pub(crate) fn fetch_socket(&self) -> Option<String> {
+    pub(crate) fn make_socket_path(&self) -> Option<String> {
         match self.socket {
             Some(ref socket) => {
                 let full_path = format!("{}/.s.PGSQL.{}", socket.display(), self.port);
                 Some(full_path)
             }
-            None if self.host.starts_with('/') => {
-                let full_path = format!("{}/.s.PGSQL.{}", self.host, self.port);
+            None if self.host.original().starts_with('/') => {
+                let full_path = format!("{}/.s.PGSQL.{}", self.host.original(), self.port);
                 Some(full_path)
             }
             _ => None,
@@ -502,7 +522,7 @@ impl PgConnectOptions {
     /// assert_eq!(options.get_host(), "127.0.0.1");
     /// ```
     pub fn get_host(&self) -> &str {
-        &self.host
+        self.host.original()
     }
 
     /// Get the server's port.
