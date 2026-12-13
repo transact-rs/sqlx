@@ -486,6 +486,15 @@ impl MySqlConnectOptions {
     /// See also [`rustls-platform-verifier`] for the way to handle system TLS roots
     /// as recommended by the RusTLS maintainers.
     ///
+    /// # Note: Session Resumption and Proxies
+    ///
+    /// [`rustls::ClientConfig::resumption`] defaults to allowing TLS 1.3 Session Tickets to be
+    /// shared across connections. This may cause connection issues with naive proxies,
+    /// as a session ticket for one node may not be valid for another.
+    ///
+    /// For this reason, SQLx defaults to _disabling_ session resumption when it creates its own
+    /// `ClientConfig`.
+    ///
     /// [`ServerCertVerifier`]: rustls::client::danger::ServerCertVerifier
     /// [`rustls::ConfigBuilder`]: rustls::ConfigBuilder#clientconfig-certificate-configuration
     /// [`rustls-platform-verifier`]: https://docs.rs/rustls-platform-verifier/latest/rustls_platform_verifier/
