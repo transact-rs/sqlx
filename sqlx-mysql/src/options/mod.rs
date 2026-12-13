@@ -488,12 +488,21 @@ impl MySqlConnectOptions {
     ///
     /// # Note: Session Resumption and Proxies
     ///
-    /// [`rustls::ClientConfig::resumption`] defaults to allowing TLS 1.3 Session Tickets to be
+    /// [`rustls::ClientConfig::resumption`] defaults to allowing TLS 1.2 Session Tickets to be
     /// shared across connections. This may cause connection issues with naive proxies,
-    /// as a session ticket for one node may not be valid for another.
+    /// as a session ticket issued by one node may not be valid for another.
     ///
     /// For this reason, SQLx defaults to _disabling_ session resumption when it creates its own
     /// `ClientConfig`.
+    ///
+    /// Before passing a custom config, consider your production infrastructure
+    /// and whether it makes sense to leave resumption enabled.
+    ///
+    /// Disabling resumption must be done explicitly _after_ building the `ClientConfig`:
+    ///
+    /// ```ignore
+    /// client_config.resumption = rustls::client::Resumption::disabled();
+    /// ```
     ///
     /// [`ServerCertVerifier`]: rustls::client::danger::ServerCertVerifier
     /// [`rustls::ConfigBuilder`]: rustls::ConfigBuilder#clientconfig-certificate-configuration
