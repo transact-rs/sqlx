@@ -288,7 +288,7 @@ url = "2.2.2"
 hex = "0.4.3"
 tempfile = "3.10.1"
 criterion = { version = "0.5.1", features = ["async_tokio"] }
-libsqlite3-sys = { version = "0.37.0" }
+libsqlite3-sys = { version = "0.40.0" }
 
 rand.workspace = true
 
@@ -298,7 +298,7 @@ rustls-graviola.workspace = true
 # even when SQLite isn't the intended test target, and fail if the build environment is not set up for compiling C code.
 [target.'cfg(sqlite_test_sqlcipher)'.dev-dependencies]
 # Enable testing with SQLCipher if specifically requested.
-libsqlite3-sys = { version = "0.37.0", features = ["bundled-sqlcipher"] }
+libsqlite3-sys = { version = "0.40.0", features = ["bundled-sqlcipher"] }
 
 # Common lint settings for the workspace
 [workspace.lints.clippy]
