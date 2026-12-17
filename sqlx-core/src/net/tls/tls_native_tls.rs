@@ -78,6 +78,7 @@ pub async fn connector(config: TlsConfig<'_>) -> crate::Result<NativeTlsConnecto
     let connector = rt::spawn_blocking(move || builder.build())
         .await
         .map_err(Error::tls)?;
+
     Ok(NativeTlsConnector { connector })
 }
 

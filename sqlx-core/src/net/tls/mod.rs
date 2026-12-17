@@ -89,15 +89,31 @@ impl TlsConfig<'_> {
     }
 
     fn error_if_roots_required(&self) -> Result<(), Error> {
+        let builtin_roots_available = cfg!(any(
+            feature = "_tls-rustls-native-roots",
+            feature = "_tls-rustls-webpki-roots",
+            feature = "_tls-native-tls"
+        ));
+
+        let builtin_roots_allowed = self.include_builtin_roots != Some(false);
+
         if !self.accept_invalid_certs
-            && self.include_builtin_roots == Some(false)
             && self.root_cert_path.is_none()
+            && !(builtin_roots_available || builtin_roots_allowed)
         {
-            return Err(Error::tls(
-                "configuration requires certificate verification, \
-            but built-in roots are disabled and no explicit root certificate was specified; \
-            please check `ConnectOptions` settings",
-            ));
+            let tail = if !builtin_roots_allowed {
+                "explicitly disabled (`ssl_include_builtin_roots(false)`); \
+                 please check connection options"
+            } else {
+                "not available (no TLS roots feature enabled); please check connection options \
+                 or enable a feature with TLS roots (`tls-native-tls`, `tls-rustls-native-roots`, \
+                 `tls-rustls-webpki-roots`)"
+            };
+
+            return Err(Error::tls(format!(
+                "configuration requires certificate verification, but no explicit root certificate \
+                 was specified and built-in roots are {tail}",
+            )));
         }
 
         Ok(())
