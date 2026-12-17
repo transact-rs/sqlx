@@ -99,7 +99,7 @@ impl TlsConfig<'_> {
 
         if !self.accept_invalid_certs
             && self.root_cert_path.is_none()
-            && !(builtin_roots_available || builtin_roots_allowed)
+            && !(builtin_roots_available && builtin_roots_allowed)
         {
             let tail = if !builtin_roots_allowed {
                 "explicitly disabled (`ssl_include_builtin_roots(false)`); \
