@@ -97,7 +97,7 @@ impl<'de> ProtocolDecode<'de, &'de [MySqlColumn]> for BinaryRow {
                 | ColumnType::Date
                 | ColumnType::Datetime => {
                     // Leave the length byte on the front of the value because decoding uses it.
-                    usize::from(*buf.first().ok_or(err_protocol!(
+                    usize::from(*buf.first().ok_or_else(|| err_protocol!(
                         "buffer exhausted when reading data for column {:?}; expected a length byte but no bytes remain in buffer",
                         column
                     ))?) + 1

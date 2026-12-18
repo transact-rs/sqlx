@@ -70,7 +70,7 @@ macro_rules! __spec_error {
         use $crate::spec_error::{SpecError, SpecErrorWrapper};
 
         let wrapper = SpecErrorWrapper($e);
-        let wrap_err = wrapper.__sqlx_spec_error();
+        let wrap_err = (&&&&&wrapper).__sqlx_spec_error();
         wrap_err(wrapper)
     }};
 }
@@ -82,14 +82,22 @@ fn test_spec_error() {
 
     struct AnyError;
 
-    let _e: Box<dyn Error + Send + Sync + 'static> =
+    let e: Box<dyn Error + Send + Sync + 'static> =
         __spec_error!(std::io::Error::from(std::io::ErrorKind::Unsupported));
+    assert!(e.is::<std::io::Error>());
 
-    let _e: Box<dyn Error + Send + Sync + 'static> = __spec_error!("displayable error");
+    let e: Box<dyn Error + Send + Sync + 'static> = __spec_error!("displayable error");
+    assert_eq!(e.to_string(), "displayable error");
 
-    let _e: Box<dyn Error + Send + Sync + 'static> = __spec_error!(DebugError);
+    let e: Box<dyn Error + Send + Sync + 'static> = __spec_error!(DebugError);
+    assert_eq!(e.to_string(), "DebugError");
 
-    let _e: Box<dyn Error + Send + Sync + 'static> = __spec_error!(AnyError);
+    let e: Box<dyn Error + Send + Sync + 'static> = __spec_error!(AnyError);
+    assert_eq!(
+        e.to_string(),
+        format!("unprintable error: {}", std::any::type_name::<AnyError>())
+    );
 
-    let _e: Box<dyn Error + Send + Sync + 'static> = __spec_error!(&1i32);
+    let e: Box<dyn Error + Send + Sync + 'static> = __spec_error!(&1i32);
+    assert_eq!(e.to_string(), "1");
 }

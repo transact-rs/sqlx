@@ -28,11 +28,17 @@ _rt-smol = ["smol", "_rt-async-io", "_rt-async-task"]
 _rt-tokio = ["tokio", "tokio-stream"]
 
 _tls-native-tls = ["native-tls"]
-_tls-rustls-aws-lc-rs = ["_tls-rustls", "rustls/aws-lc-rs", "webpki-roots"]
-_tls-rustls-aws-lc-rs-native-roots = ["_tls-rustls", "rustls/aws-lc-rs", "rustls-native-certs"]
-_tls-rustls-ring-webpki = ["_tls-rustls", "rustls/ring", "webpki-roots"]
-_tls-rustls-ring-native-roots = ["_tls-rustls", "rustls/ring", "rustls-native-certs"]
+
 _tls-rustls = ["rustls"]
+
+# NOTE: no longer aliases of `_tls-rustls-*-webpki`
+_tls-rustls-aws-lc-rs = ["_tls-rustls", "rustls/aws-lc-rs"]
+_tls-rustls-ring = ["_tls-rustls", "rustls/ring"]
+
+_tls-rustls-native-roots = ["_tls-rustls", "rustls-native-certs"]
+_tls-rustls-platform-verifier = ["_tls-rustls"]
+_tls-rustls-webpki-roots = ["_tls-rustls", "webpki-roots"]
+
 _tls-none = []
 
 # support offline/decoupled building (enables serialization of `Describe`)
@@ -54,9 +60,9 @@ smol = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 
 # TLS
-native-tls = { version = "0.2.10", optional = true }
+native-tls = { version = "0.2.16", optional = true }
 
-rustls = { version = "0.23.24", default-features = false, features = ["std", "tls12"], optional = true }
+rustls = { workspace = true, optional = true }
 webpki-roots = { version = "1", optional = true }
 rustls-native-certs = { version = "0.8.0", optional = true }
 
@@ -89,13 +95,14 @@ futures-util = { version = "0.3.32", default-features = false, features = ["allo
 log = { version = "0.4.18", default-features = false }
 memchr = { version = "2.5.0", default-features = false }
 percent-encoding = "2.3.0"
+pin-project-lite = "0.2.13"
 serde = { version = "1.0.219", features = ["derive", "rc"], optional = true }
 serde_json = { version = "1.0.142", features = ["raw_value"], optional = true }
 toml = { version = "0.8.16", optional = true }
 sha2 = { workspace = true, optional = true }
 #sqlformat = "0.2.0"
 tokio-stream = { version = "0.1.8", features = ["fs"], optional = true }
-tracing = { version = "0.1.37", features = ["log"] }
+tracing = { workspace = true }
 smallvec = "1.13.1"
 url = { version = "2.2.2" }
 bstr = { version = "1.0.1", default-features = false, features = ["std"], optional = true }
@@ -115,7 +122,7 @@ tokio = { version = "1.25.0", features = ["rt"] }
 # workspace = true
 path = ".."
 default-features = false
-features = ["postgres", "sqlite", "mysql", "migrate", "macros", "time", "uuid"]
+features = ["postgres", "sqlite", "mysql", "migrate", "macros", "time", "uuid", "tls-rustls-base"]
 
 [lints]
 workspace = true

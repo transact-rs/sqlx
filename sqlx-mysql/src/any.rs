@@ -206,6 +206,12 @@ impl<'a> TryFrom<&'a AnyConnectOptions> for MySqlConnectOptions {
     fn try_from(any_opts: &'a AnyConnectOptions) -> Result<Self, Self::Error> {
         let mut opts = Self::parse_from_url(&any_opts.database_url)?;
         opts.log_settings = any_opts.log_settings.clone();
+
+        #[cfg(feature = "_tls-rustls")]
+        if let Some(config) = any_opts.rustls_config.clone() {
+            opts = opts.rustls_config(config);
+        }
+
         Ok(opts)
     }
 }
