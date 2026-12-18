@@ -9,8 +9,8 @@
 
 <div align="center">
   <!-- Github Actions -->
-  <a href="https://github.com/launchbadge/sqlx/actions/workflows/sqlx.yml?query=branch%3Amain">
-    <img src="https://img.shields.io/github/actions/workflow/status/launchbadge/sqlx/sqlx.yml?branch=main&style=flat-square" alt="actions status" /></a>
+  <a href="https://github.com/transact-rs/sqlx/actions/workflows/sqlx.yml?query=branch%3Amain">
+    <img src="https://img.shields.io/github/actions/workflow/status/transact-rs/sqlx/sqlx.yml?branch=main&style=flat-square" alt="actions status" /></a>
   <!-- Version -->
   <a href="https://crates.io/crates/sqlx">
     <img src="https://img.shields.io/crates/v/sqlx.svg?style=flat-square"
@@ -41,7 +41,7 @@
       Docs
     </a>
     <span> | </span>
-    <a href="https://github.com/launchbadge/sqlx/wiki/Ecosystem">
+    <a href="https://github.com/transact-rs/sqlx/wiki/Ecosystem">
       Ecosystem
     </a>    
     <span> | </span>
@@ -54,7 +54,10 @@
 <br />
 
 <div align="center">
-  <small>Built with ❤️ by <a href="https://launchbadge.com">The LaunchBadge team</a></small>
+  <small>
+      Want to support the project? <a href="https://github.com/sponsors/transact-rs/">Check out our GitHub Sponsors</a>!
+      For details, <a href="https://github.com/transact-rs/sqlx/discussions/4596">read the announcement post</a>.
+  </small>
 </div>
 
 <br />
