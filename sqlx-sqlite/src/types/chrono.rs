@@ -164,29 +164,30 @@ fn decode_datetime_from_int(value: i64) -> Option<DateTime<FixedOffset>> {
 }
 
 fn decode_datetime_from_float(value: f64) -> Option<DateTime<FixedOffset>> {
-    let epoch_in_julian_days = 2_440_587.5;
-    let seconds_in_day = 86400.0;
-    let timestamp = (value - epoch_in_julian_days) * seconds_in_day;
+    // SQLite keeps date-times as whole milliseconds since the Julian epoch and rounds a
+    // Julian day number to the nearest millisecond when it reads one, so do the same.
+    // Truncating instead would turn an exact `julianday()` result such as 07:08:09
+    // into 07:08:08.99999, because an `f64` Julian day is only accurate to tens of microseconds.
+    let epoch_in_julian_ms = 2_440_587.5 * 86_400_000.0;
+    let unix_ms = (value * 86_400_000.0 - epoch_in_julian_ms).round();
 
-    if !timestamp.is_finite() {
+    if !unix_ms.is_finite() {
         return None;
     }
 
-    // We don't really have a choice but to do lossy casts for this conversion
+    // We don't really have a choice but to do a lossy cast for this conversion
     // We checked above if the value is infinite or NaN which could otherwise cause problems
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    {
-        // Split into whole seconds and a non-negative sub-second remainder.
-        // `timestamp_opt` always adds `nanos` *forward* in time, so we must round
-        // `seconds` toward negative infinity (not toward zero) and take the
-        // fraction relative to that. Using `trunc()`/`fract().abs()` here would
-        // push pre-epoch timestamps up to ~2 seconds off (and onto the wrong side
-        // of the epoch), since the fractional part is negative below zero.
-        let seconds = timestamp.floor();
-        let nanos = ((timestamp - seconds) * 1E9) as u32;
+    #[allow(clippy::cast_possible_truncation)]
+    let unix_ms = unix_ms as i64;
 
-        Utc.fix().timestamp_opt(seconds as i64, nanos).single()
-    }
+    // `timestamp_opt` always adds `nanos` *forward* in time, so split with Euclidean division
+    // to keep the remainder non-negative for pre-epoch timestamps.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let nanos = unix_ms.rem_euclid(1000) as u32 * 1_000_000;
+
+    Utc.fix()
+        .timestamp_opt(unix_ms.div_euclid(1000), nanos)
+        .single()
 }
 
 impl<'r> Decode<'r, Sqlite> for NaiveDateTime {
@@ -276,5 +277,16 @@ mod tests {
     fn decodes_post_epoch_float_datetime() {
         // 1970-01-01 00:00:01.500 UTC
         assert_decodes_near(1, 500_000_000);
+    }
+
+    // SQLite stores date-times with millisecond resolution, so the Julian day of a
+    // whole-second instant must decode to exactly that second.
+    #[test]
+    fn decodes_whole_second_float_datetime_exactly() {
+        for unix_seconds in 1_714_979_289..1_714_980_289_i64 {
+            let decoded = decode_datetime_from_float(julian_day(unix_seconds as f64)).unwrap();
+            let expected = Utc.fix().timestamp_opt(unix_seconds, 0).single().unwrap();
+            assert_eq!(decoded, expected);
+        }
     }
 }
