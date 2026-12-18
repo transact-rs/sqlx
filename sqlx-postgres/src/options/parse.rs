@@ -1,5 +1,7 @@
 use crate::error::Error;
 use crate::{PgConnectOptions, PgSslMode};
+use sqlx_core::common::is_truthy_bool;
+use sqlx_core::net::tls;
 use sqlx_core::percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
 use sqlx_core::Url;
 use std::net::IpAddr;
@@ -60,6 +62,10 @@ impl PgConnectOptions {
                 "sslcert" | "ssl-cert" => options = options.ssl_client_cert(&*value),
 
                 "sslkey" | "ssl-key" => options = options.ssl_client_key(&*value),
+
+                tls::DANGER_CUSTOM_RUSTLS_CONFIG => {
+                    options.ssl.options_mut().danger_custom_rustls_config = is_truthy_bool(&value);
+                }
 
                 "statement-cache-capacity" => {
                     options =
@@ -143,7 +149,7 @@ impl PgConnectOptions {
             url_query.append_pair("hostaddr", &hostaddr.to_string());
         }
 
-        let ssl_mode = match self.ssl_options.ssl_mode {
+        let ssl_mode = match self.ssl.options().ssl_mode {
             PgSslMode::Allow => "allow",
             PgSslMode::Disable => "disable",
             PgSslMode::Prefer => "prefer",
@@ -154,16 +160,22 @@ impl PgConnectOptions {
 
         url_query.append_pair("sslmode", ssl_mode);
 
-        if let Some(ssl_root_cert) = &self.ssl_options.ssl_root_cert {
+        if let Some(ssl_root_cert) = &self.ssl.options().ssl_root_cert {
             url_query.append_pair("sslrootcert", &ssl_root_cert.to_string());
         }
 
-        if let Some(ssl_client_cert) = &self.ssl_options.ssl_client_cert {
+        if let Some(ssl_client_cert) = &self.ssl.options().ssl_client_cert {
             url_query.append_pair("sslcert", &ssl_client_cert.to_string());
         }
 
-        if let Some(ssl_client_key) = &self.ssl_options.ssl_client_key {
+        if let Some(ssl_client_key) = &self.ssl.options().ssl_client_key {
             url_query.append_pair("sslkey", &ssl_client_key.to_string());
+        }
+
+        // Signal that a custom `rustls::ClientConfig` was previously set
+        // and that any `PgConnectOptions` built from this URL should also have one set.
+        if self.ssl.options().danger_custom_rustls_config {
+            url_query.append_pair(tls::DANGER_CUSTOM_RUSTLS_CONFIG, "true");
         }
 
         url_query.append_pair(
