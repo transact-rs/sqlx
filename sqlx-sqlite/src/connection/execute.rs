@@ -3,6 +3,7 @@ use crate::error::Error;
 use crate::logger::QueryLogger;
 use crate::statement::{StatementHandle, VirtualStatement};
 use crate::{SqliteArguments, SqliteQueryResult, SqliteRow};
+use libsqlite3_sys::SQLITE_OK;
 use sqlx_core::sql_str::SqlSafeStr;
 use sqlx_core::Either;
 
@@ -46,13 +47,17 @@ fn bind(
     arguments: &Option<SqliteArguments>,
     offset: usize,
 ) -> Result<usize, Error> {
-    let mut n = 0;
-
-    if let Some(arguments) = arguments {
-        n = arguments.bind(statement, offset)?;
+    match arguments {
+        Some(arguments) => arguments.bind(statement, offset),
+        None => {
+            for param_i in 1..=statement.bind_parameter_count() {
+                if statement.bind_null(param_i) != SQLITE_OK {
+                    return Err(statement.last_error().into());
+                }
+            }
+            Ok(0)
+        }
     }
-
-    Ok(n)
 }
 
 impl ExecuteIter<'_> {
@@ -78,12 +83,10 @@ impl Iterator for ExecuteIter<'_> {
 
             self.goto_next = false;
 
-            // sanity check: ensure the VM is reset and the bindings are cleared
+            // sanity check: ensure the VM is reset before rebinding parameters
             if let Err(e) = statement.handle.reset() {
                 return Some(Err(e.into()));
             }
-
-            statement.handle.clear_bindings();
 
             match bind(statement.handle, &self.args, self.args_used) {
                 Ok(args_used) => self.args_used += args_used,
