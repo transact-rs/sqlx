@@ -316,3 +316,36 @@ where
 
     Ok(ret_tokens)
 }
+
+#[cfg(all(test, feature = "_sqlite"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn track_query_file_without_output_columns() {
+        assert_tracks_file(syn::parse_quote!(source = "CREATE TABLE t (id INTEGER)"));
+    }
+
+    #[test]
+    fn track_scalar_query_file() {
+        assert_tracks_file(syn::parse_quote!(source = "SELECT 1", scalar = _));
+    }
+
+    fn assert_tracks_file(mut input: QueryMacroInput) {
+        input.file_path = Some("query.sql".into());
+        let tokens = expand_with::<sqlx_sqlite::Sqlite>(
+            &Config::default(),
+            input,
+            QueryDataSource::live("sqlite::memory:").unwrap(),
+            None,
+        )
+        .unwrap();
+
+        // rustc needs the file path in the expansion to track edits to the SQL.
+        let include = quote!(include_str!("query.sql"));
+        assert!(
+            tokens.to_string().contains(&include.to_string()),
+            "{tokens}"
+        );
+    }
+}
