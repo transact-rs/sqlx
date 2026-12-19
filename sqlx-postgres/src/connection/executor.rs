@@ -184,8 +184,19 @@ impl PgConnection {
         metadata: Option<Arc<PgStatementMetadata>>,
         resolve_column_origin: bool,
     ) -> Result<(StatementId, Arc<PgStatementMetadata>), Error> {
-        if let Some(statement) = self.inner.cache_statement.get_mut(sql) {
-            return Ok((*statement).clone());
+        if let Some((id, metadata, prepared_with)) = self.inner.cache_statement.get_mut(sql) {
+            // A statement keeps the parameter types it was prepared with, and Postgres reads each
+            // binary argument as that type, so executing it with other types can fail or silently
+            // return wrong results (e.g. an `f64` read as an `INT8`); prepare it again instead.
+            let types_changed = !prepared_with.is_empty()
+                && !parameters.is_empty()
+                && **prepared_with != *parameters;
+            if !types_changed {
+                if prepared_with.is_empty() {
+                    *prepared_with = parameters.into();
+                }
+                return Ok((*id, metadata.clone()));
+            }
         }
 
         let statement = prepare(
@@ -199,7 +210,12 @@ impl PgConnection {
         .await?;
 
         if persistent && self.inner.cache_statement.is_enabled() {
-            if let Some((id, _)) = self.inner.cache_statement.insert(sql, statement.clone()) {
+            // close the statement this one replaces, or the least recently used one if the cache is full
+            if let Some((id, ..)) = self
+                .inner
+                .cache_statement
+                .insert(sql, (statement.0, statement.1.clone(), parameters.into()))
+            {
                 self.inner.stream.write_msg(Close::Statement(id))?;
                 self.write_sync();
 
