@@ -196,7 +196,9 @@ impl ConnectionWorker {
                                         if ok.is_right() {
                                             rows_returned += 1;
                                             if rows_returned >= limit {
-                                                drop(iter);
+                                                // A failed commit replaces the row: its
+                                                // changes were rolled back.
+                                                let res = iter.abandon().and(res);
                                                 let _ = tx.send(res);
                                                 break;
                                             }

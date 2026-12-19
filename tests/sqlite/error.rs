@@ -1,4 +1,4 @@
-use sqlx::{error::ErrorKind, sqlite::Sqlite, Connection, Error};
+use sqlx::{error::ErrorKind, sqlite::Sqlite, Connection, Error, SqliteConnection};
 use sqlx_test::new;
 
 #[sqlx_macros::test]
@@ -93,6 +93,44 @@ async fn it_fails_with_invalid_save_point_statement() -> anyhow::Result<()> {
     let err = res.unwrap_err();
 
     assert!(matches!(err, Error::InvalidSavePointStatement), "{err}");
+
+    Ok(())
+}
+
+#[sqlx_macros::test]
+async fn it_fails_when_limited_fetch_cannot_commit() -> anyhow::Result<()> {
+    // `fetch_one()` and `fetch_optional()` stop stepping after the first row. In autocommit mode
+    // the reset that ends the statement is what commits it, so a failing commit (here a
+    // deferred foreign key violation) must replace the row instead of being discarded.
+    let mut conn = SqliteConnection::connect(":memory:").await?;
+
+    sqlx::raw_sql(
+        "CREATE TABLE parent (id INTEGER PRIMARY KEY);
+         CREATE TABLE child (
+             id INTEGER PRIMARY KEY,
+             parent_id INTEGER NOT NULL REFERENCES parent (id) DEFERRABLE INITIALLY DEFERRED
+         );",
+    )
+    .execute(&mut conn)
+    .await?;
+
+    let insert = "INSERT INTO child (parent_id) VALUES (1) RETURNING id";
+
+    let err = sqlx::query(insert).fetch_one(&mut conn).await.unwrap_err();
+    let err = err.into_database_error().unwrap();
+    assert_eq!(err.kind(), ErrorKind::ForeignKeyViolation);
+
+    let err = sqlx::query(insert)
+        .fetch_optional(&mut conn)
+        .await
+        .unwrap_err();
+    let err = err.into_database_error().unwrap();
+    assert_eq!(err.kind(), ErrorKind::ForeignKeyViolation);
+
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM child")
+        .fetch_one(&mut conn)
+        .await?;
+    assert_eq!(count, 0);
 
     Ok(())
 }
