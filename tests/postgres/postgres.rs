@@ -520,6 +520,78 @@ async fn it_can_work_with_transactions() -> anyhow::Result<()> {
 }
 
 #[sqlx_macros::test]
+async fn it_reports_commit_that_completed_despite_trailing_error() -> anyhow::Result<()> {
+    let mut conn = new::<Postgres>().await?;
+
+    // A deferred trigger that cancels the backend at commit time, plus
+    // `log_min_duration_statement`, makes the server raise an error *after*
+    // `CommandComplete("COMMIT")`: the transaction commits, but `commit()`
+    // used to report the trailing error instead.
+    sqlx::raw_sql(
+        r#"
+        CREATE TEMP TABLE _sqlx_commit_case1 (id int);
+        CREATE FUNCTION pg_temp.cancel_self() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN RETURN CASE WHEN pg_cancel_backend(pg_backend_pid()) THEN NULL END; END $$;
+        CREATE CONSTRAINT TRIGGER cancel_at_commit AFTER INSERT ON _sqlx_commit_case1
+          DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pg_temp.cancel_self();
+        SET log_min_duration_statement = 0;
+        "#,
+    )
+    .execute(&mut conn)
+    .await?;
+
+    let mut tx = conn.begin().await?;
+
+    sqlx::query("INSERT INTO _sqlx_commit_case1 VALUES (1)")
+        .execute(&mut *tx)
+        .await?;
+
+    // The commit completed, so this must succeed even though the server
+    // raised `57014` (query_canceled) afterwards.
+    tx.commit().await?;
+
+    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM _sqlx_commit_case1")
+        .fetch_one(&mut conn)
+        .await?;
+
+    assert_eq!(count, 1);
+
+    Ok(())
+}
+
+#[sqlx_macros::test]
+async fn it_reports_rollback_when_commit_answers_rollback() -> anyhow::Result<()> {
+    let mut conn = new::<Postgres>().await?;
+
+    conn.execute("CREATE TEMP TABLE _sqlx_commit_case2 (id int)")
+        .await?;
+
+    let mut tx = conn.begin().await?;
+
+    sqlx::query("INSERT INTO _sqlx_commit_case2 VALUES (1)")
+        .execute(&mut *tx)
+        .await?;
+
+    // An error leaves the transaction block aborted; the server answers the
+    // `COMMIT` with `CommandComplete("ROLLBACK")` and no error.
+    let _ = sqlx::raw_sql("SELECT 1/0").execute(&mut *tx).await;
+
+    let err = tx.commit().await.unwrap_err();
+    let db_err = err
+        .as_database_error()
+        .expect("commit error is a database error");
+    assert_eq!(db_err.code().as_deref(), Some("25P02"));
+
+    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM _sqlx_commit_case2")
+        .fetch_one(&mut conn)
+        .await?;
+
+    assert_eq!(count, 0);
+
+    Ok(())
+}
+
+#[sqlx_macros::test]
 async fn it_can_work_with_nested_transactions() -> anyhow::Result<()> {
     let mut conn = new::<Postgres>().await?;
     assert!(!conn.is_in_transaction());
