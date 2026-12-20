@@ -87,7 +87,13 @@ pub struct Transaction<'c, DB>
 where
     DB: Database,
 {
-    connection: MaybePoolConnection<'c, DB>,
+    // This is only `None` after the connection was moved out by
+    // `commit_into_connection()` or `rollback_into_connection()`, which consume `self`,
+    // so it is never observed as `None` from the outside.
+    //
+    // It is an `Option` because `Transaction` implements `Drop`, so the connection
+    // cannot be moved out of it directly.
+    connection: Option<MaybePoolConnection<'c, DB>>,
     open: bool,
 }
 
@@ -104,32 +110,112 @@ where
 
         Box::pin(async move {
             let mut tx = Self {
-                connection: conn,
+                connection: Some(conn),
 
                 // If the call to `begin` fails or doesn't complete we want to attempt a rollback in case the transaction was started.
                 open: true,
             };
 
-            DB::TransactionManager::begin(&mut tx.connection, statement).await?;
+            DB::TransactionManager::begin(tx.conn_mut(), statement).await?;
 
             Ok(tx)
         })
     }
 
     /// Commits this transaction or savepoint.
-    pub async fn commit(mut self) -> Result<(), Error> {
-        DB::TransactionManager::commit(&mut self.connection).await?;
-        self.open = false;
-
-        Ok(())
+    pub async fn commit(self) -> Result<(), Error> {
+        self.commit_into_connection().await.map(drop)
     }
 
     /// Aborts this transaction or savepoint.
-    pub async fn rollback(mut self) -> Result<(), Error> {
-        DB::TransactionManager::rollback(&mut self.connection).await?;
+    pub async fn rollback(self) -> Result<(), Error> {
+        self.rollback_into_connection().await.map(drop)
+    }
+
+    /// Commits this transaction or savepoint, then returns the connection it was using.
+    ///
+    /// This is useful when you need to keep using the *same* connection after the
+    /// transaction ends, for example to undo per-connection state that cannot be
+    /// changed while the transaction is open.
+    ///
+    /// For a transaction started with [`Pool::begin`], the returned connection is the
+    /// [`PoolConnection`]; it goes back to the pool when it is dropped. For a transaction
+    /// started from a borrowed connection (e.g. [`Connection::begin`]), the borrow is
+    /// returned instead. Either way, the result derefs to the connection type, so it can
+    /// be used as an [`Executor`] with `&mut *conn`.
+    ///
+    /// If committing fails, the error is returned and the transaction is dropped,
+    /// exactly as with [`commit`].
+    ///
+    /// ```rust,no_run
+    /// # async fn example(pool: sqlx::SqlitePool) -> sqlx::Result<()> {
+    /// let mut tx = pool.begin().await?;
+    ///
+    /// sqlx::query("ATTACH DATABASE 'other.db' AS other")
+    ///     .execute(&mut *tx)
+    ///     .await?;
+    ///
+    /// // ... reads and writes using `other` ...
+    ///
+    /// // `DETACH` fails while the transaction is open, and must run on the
+    /// // same connection as `ATTACH`, so take the connection back on commit.
+    /// let mut conn = tx.commit_into_connection().await?;
+    ///
+    /// sqlx::query("DETACH DATABASE other")
+    ///     .execute(&mut *conn)
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [`Pool::begin`]: crate::pool::Pool::begin()
+    /// [`PoolConnection`]: crate::pool::PoolConnection
+    /// [`Connection::begin`]: crate::connection::Connection::begin()
+    /// [`Executor`]: crate::executor::Executor
+    /// [`commit`]: Self::commit()
+    pub async fn commit_into_connection(mut self) -> Result<MaybePoolConnection<'c, DB>, Error> {
+        DB::TransactionManager::commit(self.conn_mut()).await?;
         self.open = false;
 
-        Ok(())
+        Ok(self.take_connection())
+    }
+
+    /// Aborts this transaction or savepoint, then returns the connection it was using.
+    ///
+    /// See [`commit_into_connection`] for details on the returned connection.
+    ///
+    /// If rolling back fails, the error is returned and the transaction is dropped,
+    /// exactly as with [`rollback`].
+    ///
+    /// [`commit_into_connection`]: Self::commit_into_connection()
+    /// [`rollback`]: Self::rollback()
+    pub async fn rollback_into_connection(mut self) -> Result<MaybePoolConnection<'c, DB>, Error> {
+        DB::TransactionManager::rollback(self.conn_mut()).await?;
+        self.open = false;
+
+        Ok(self.take_connection())
+    }
+
+    #[inline]
+    fn conn(&self) -> &DB::Connection {
+        self.connection
+            .as_deref()
+            .expect("BUG: Transaction used after its connection was taken")
+    }
+
+    #[inline]
+    fn conn_mut(&mut self) -> &mut DB::Connection {
+        self.connection
+            .as_deref_mut()
+            .expect("BUG: Transaction used after its connection was taken")
+    }
+
+    /// Moves the connection out. Only call this once the transaction is closed
+    /// (`open == false`), right before `self` is dropped.
+    fn take_connection(&mut self) -> MaybePoolConnection<'c, DB> {
+        self.connection
+            .take()
+            .expect("BUG: Transaction connection taken twice")
     }
 }
 
@@ -222,7 +308,7 @@ where
 
     #[inline]
     fn deref(&self) -> &Self::Target {
-        &self.connection
+        self.conn()
     }
 }
 
@@ -232,7 +318,7 @@ where
 {
     #[inline]
     fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.connection
+        self.conn_mut()
     }
 }
 
@@ -242,7 +328,7 @@ where
 // See: https://github.com/launchbadge/sqlx/issues/2520
 impl<DB: Database> AsMut<DB::Connection> for Transaction<'_, DB> {
     fn as_mut(&mut self) -> &mut DB::Connection {
-        &mut self.connection
+        self.conn_mut()
     }
 }
 
@@ -274,7 +360,9 @@ where
             // operation that will happen on the next asynchronous invocation of the underlying
             // connection (including if the connection is returned to a pool)
 
-            DB::TransactionManager::start_rollback(&mut self.connection);
+            if let Some(conn) = self.connection.as_deref_mut() {
+                DB::TransactionManager::start_rollback(conn);
+            }
         }
     }
 }
