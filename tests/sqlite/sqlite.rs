@@ -458,7 +458,7 @@ async fn it_caches_statements() -> anyhow::Result<()> {
     // `&str` queries are not persistent.
     let row = conn.fetch_one("SELECT 100 AS val").await?;
     let val: i32 = row.get("val");
-    assert_eq!(val, 100);
+    assert_eq!(100, val);
     assert_eq!(0, conn.cached_statements_size());
 
     // `Query` is persistent by default.
@@ -680,7 +680,6 @@ async fn issue_1467() -> anyhow::Result<()> {
         } else {
             sqlx::query("INSERT INTO kv(k, v) VALUES (?, ?)")
                 .bind(key)
-                .bind(value)
                 .execute(&mut *tx)
                 .await?;
         }
@@ -953,19 +952,19 @@ async fn test_multiple_set_rollback_hook_calls_drop_old_handler() -> anyhow::Res
         let mut conn = new::<Sqlite>().await?;
 
         let o = ref_counted_object.clone();
-        conn.lock_handle().await?.set_rollback_hook(move || {
+        conn.lock_handle().await?.set_rollback_hook(move |_| {
             println!("{o:?}");
         });
         assert_eq!(2, Arc::strong_count(&ref_counted_object));
 
         let o = ref_counted_object.clone();
-        conn.lock_handle().await?.set_rollback_hook(move || {
+        conn.lock_handle().await?.set_rollback_hook(move |_| {
             println!("{o:?}");
         });
         assert_eq!(2, Arc::strong_count(&ref_counted_object));
 
         let o = ref_counted_object.clone();
-        conn.lock_handle().await?.set_rollback_hook(move || {
+        conn.lock_handle().await?.set_rollback_hook(move |_| {
             println!("{o:?}");
         });
         assert_eq!(2, Arc::strong_count(&ref_counted_object));
@@ -1570,6 +1569,33 @@ async fn it_can_commit_into_connection_when_borrowed() -> anyhow::Result<()> {
         .fetch_one(&mut conn)
         .await?;
     assert_eq!(count, 1);
+
+    Ok(())
+}
+
+#[sqlx_macros::test]
+async fn it_can_rollback_into_connection_when_borrowed() -> anyhow::Result<()> {
+    let mut conn = SqliteConnectOptions::new()
+        .in_memory(true)
+        .connect()
+        .await?;
+
+    conn.execute("CREATE TABLE t (x INTEGER)").await?;
+
+    let mut tx = conn.begin().await?;
+    sqlx::query("INSERT INTO t VALUES (1)")
+        .execute(&mut *tx)
+        .await?;
+
+    // The borrow of `conn` is handed back after rolling back.
+    let borrowed = tx.rollback_into_connection().await?;
+    assert!(!borrowed.is_in_transaction());
+    drop(borrowed);
+
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM t")
+        .fetch_one(&mut conn)
+        .await?;
+    assert_eq!(count, 0);
 
     Ok(())
 }
