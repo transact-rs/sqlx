@@ -18,6 +18,7 @@ use crate::transaction::Transaction;
 use crate::types::Oid;
 use crate::{PgConnectOptions, PgTypeInfo, Postgres};
 
+use sqlx_core::bytes::Bytes;
 pub(crate) use sqlx_core::connection::*;
 use sqlx_core::sql_str::SqlSafeStr;
 
@@ -74,6 +75,12 @@ pub struct PgConnectionInner {
     // current transaction status
     transaction_status: TransactionStatus,
     pub(crate) transaction_depth: usize,
+
+    // tag of the most recent `CommandComplete` message, e.g. `COMMIT` or `ROLLBACK`
+    // `PgTransactionManager::commit` reads this to tell whether a `COMMIT`
+    // actually committed when a database error arrives afterwards, and whether
+    // the server answered `COMMIT` with `ROLLBACK` (aborted transaction block)
+    pub(crate) last_command_tag: Option<Bytes>,
 
     log_settings: LogSettings,
 }
