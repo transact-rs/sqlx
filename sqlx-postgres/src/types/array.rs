@@ -268,17 +268,55 @@ where
 
                 let delimiter = ',';
                 let mut done = false;
-                let mut in_quotes = false;
-                let mut was_quoted = false;
-                let mut in_escape = false;
                 let mut value = String::with_capacity(10);
-                let mut chars = s.chars();
+                let mut rest = s;
                 let mut elements = Vec::with_capacity(4);
 
                 while !done {
+                    // Fast path: an element with no quotes or escapes is borrowed directly.
+                    let bytes = rest.as_bytes();
+                    let special = bytes
+                        .iter()
+                        .position(|&b| b == b',' || b == b'"' || b == b'\\');
+
+                    let plain = match special {
+                        None => {
+                            done = true;
+                            Some(std::mem::take(&mut rest))
+                        }
+                        Some(i) if bytes[i] == b',' => {
+                            let element = &rest[..i];
+                            rest = &rest[i + 1..];
+                            Some(element)
+                        }
+                        Some(_) => None,
+                    };
+
+                    if let Some(element) = plain {
+                        let value_opt = if element == "NULL" {
+                            None
+                        } else {
+                            Some(element.as_bytes())
+                        };
+
+                        elements.push(T::decode(PgValueRef {
+                            value: value_opt,
+                            row: None,
+                            type_info: element_type_info.clone(),
+                            format,
+                        })?);
+
+                        continue;
+                    }
+
+                    let mut in_quotes = false;
+                    let mut was_quoted = false;
+                    let mut in_escape = false;
+                    let mut chars = rest.char_indices();
+
                     loop {
                         match chars.next() {
-                            Some(ch) => match ch {
+                            Some((idx, ch)) => match ch {
                                 _ if in_escape => {
                                     value.push(ch);
                                     in_escape = false;
@@ -294,6 +332,7 @@ where
                                 }
 
                                 _ if ch == delimiter && !in_quotes => {
+                                    rest = &rest[idx + 1..];
                                     break;
                                 }
 
@@ -323,7 +362,6 @@ where
                     })?);
 
                     value.clear();
-                    was_quoted = false;
                 }
 
                 Ok(elements)
