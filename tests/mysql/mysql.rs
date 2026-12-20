@@ -289,6 +289,38 @@ async fn it_caches_statements() -> anyhow::Result<()> {
 }
 
 #[sqlx_macros::test]
+async fn it_reprepares_cached_statements_when_parameter_types_change() -> anyhow::Result<()> {
+    let mut conn = new::<MySql>().await?;
+
+    conn.execute("CREATE TEMPORARY TABLE orders (status VARCHAR(255))")
+        .await?;
+    conn.execute("INSERT INTO orders (status) VALUES ('paid'), ('paid'), ('reserved')")
+        .await?;
+
+    let sql = "SELECT COUNT(*) FROM orders WHERE status = ?";
+
+    let paid: i64 = sqlx::query_scalar(sql)
+        .bind("paid")
+        .fetch_one(&mut conn)
+        .await?;
+    assert_eq!(paid, 2);
+
+    // MySQL compares every status as a number here, so all rows match
+    let zero: i64 = sqlx::query_scalar(sql).bind(0).fetch_one(&mut conn).await?;
+    assert_eq!(zero, 3);
+
+    let paid: i64 = sqlx::query_scalar(sql)
+        .bind("paid")
+        .fetch_one(&mut conn)
+        .await?;
+    assert_eq!(paid, 2);
+
+    assert_eq!(1, conn.cached_statements_size());
+
+    Ok(())
+}
+
+#[sqlx_macros::test]
 async fn it_closes_statements_with_persistent_disabled() -> anyhow::Result<()> {
     let mut conn = new::<MySql>().await?;
 
