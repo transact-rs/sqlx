@@ -1,7 +1,7 @@
 #![allow(clippy::rc_buffer)]
 
 use std::cmp;
-use std::os::raw::c_char;
+use std::os::raw::{c_char, c_int};
 use std::ptr::{null, null_mut, NonNull};
 use std::sync::Arc;
 
@@ -44,12 +44,34 @@ pub struct VirtualStatement {
 
     // each set of column names
     pub(crate) column_names: SmallVec<[Arc<HashMap<UStr, usize>>; 1]>,
+
+    // each statement's re-prepare count when its columns were read
+    reprepares: SmallVec<[c_int; 1]>,
 }
 
 pub struct PreparedStatement<'a> {
     pub(crate) handle: &'a mut StatementHandle,
-    pub(crate) columns: &'a Arc<Vec<SqliteColumn>>,
-    pub(crate) column_names: &'a Arc<HashMap<UStr, usize>>,
+    pub(crate) columns: &'a mut Arc<Vec<SqliteColumn>>,
+    pub(crate) column_names: &'a mut Arc<HashMap<UStr, usize>>,
+    reprepares: &'a mut c_int,
+}
+
+impl PreparedStatement<'_> {
+    /// Read the columns again if SQLite re-prepared the statement since they were read.
+    ///
+    /// SQLite re-prepares a statement in `sqlite3_step()` after a schema change, which can change
+    /// its result columns, such as a `SELECT *` after `ALTER TABLE ... ADD COLUMN`.
+    pub(crate) fn refresh_columns(&mut self) {
+        let reprepares = self.handle.reprepare_count();
+        if reprepares == *self.reprepares {
+            return;
+        }
+
+        let (columns, column_names) = columns(self.handle);
+        *self.columns = Arc::new(columns);
+        *self.column_names = Arc::new(column_names);
+        *self.reprepares = reprepares;
+    }
 }
 
 impl VirtualStatement {
@@ -70,6 +92,7 @@ impl VirtualStatement {
             index: None,
             columns: SmallVec::with_capacity(1),
             column_names: SmallVec::with_capacity(1),
+            reprepares: SmallVec::with_capacity(1),
         })
     }
 
@@ -89,27 +112,9 @@ impl VirtualStatement {
             }
 
             if let Some(statement) = prepare(conn.as_ptr(), &mut self.tail, self.persistent)? {
-                let num = statement.column_count();
+                let (columns, column_names) = columns(&statement);
 
-                let mut columns = Vec::with_capacity(num);
-                let mut column_names = HashMap::with_capacity(num);
-
-                for i in 0..num {
-                    let name: UStr = statement.column_name(i).to_owned().into();
-                    let type_info = statement
-                        .column_decltype(i)
-                        .unwrap_or_else(|| statement.column_type_info(i));
-
-                    columns.push(SqliteColumn {
-                        ordinal: i,
-                        name: name.clone(),
-                        type_info,
-                        origin: statement.column_origin(i),
-                    });
-
-                    column_names.insert(name, i);
-                }
-
+                self.reprepares.push(statement.reprepare_count());
                 self.handles.push(statement);
                 self.columns.push(Arc::new(columns));
                 self.column_names.push(Arc::new(column_names));
@@ -124,8 +129,9 @@ impl VirtualStatement {
             .filter(|&idx| idx < self.handles.len())
             .map(move |idx| PreparedStatement {
                 handle: &mut self.handles[idx],
-                columns: &self.columns[idx],
-                column_names: &self.column_names[idx],
+                columns: &mut self.columns[idx],
+                column_names: &mut self.column_names[idx],
+                reprepares: &mut self.reprepares[idx],
             })
     }
 
@@ -139,6 +145,31 @@ impl VirtualStatement {
 
         Ok(())
     }
+}
+
+fn columns(statement: &StatementHandle) -> (Vec<SqliteColumn>, HashMap<UStr, usize>) {
+    let num = statement.column_count();
+
+    let mut columns = Vec::with_capacity(num);
+    let mut column_names = HashMap::with_capacity(num);
+
+    for i in 0..num {
+        let name: UStr = statement.column_name(i).to_owned().into();
+        let type_info = statement
+            .column_decltype(i)
+            .unwrap_or_else(|| statement.column_type_info(i));
+
+        columns.push(SqliteColumn {
+            ordinal: i,
+            name: name.clone(),
+            type_info,
+            origin: statement.column_origin(i),
+        });
+
+        column_names.insert(name, i);
+    }
+
+    (columns, column_names)
 }
 
 fn prepare(
