@@ -679,7 +679,8 @@ async fn issue_1467() -> anyhow::Result<()> {
                 .await?;
         } else {
             sqlx::query("INSERT INTO kv(k, v) VALUES (?, ?)")
-                .bind(key).bind(value)
+                .bind(key)
+                .bind(value)
                 .execute(&mut *tx)
                 .await?;
         }
