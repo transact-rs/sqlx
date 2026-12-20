@@ -36,7 +36,15 @@ impl Type<MySql> for u8 {
     }
 
     fn compatible(ty: &MySqlTypeInfo) -> bool {
-        uint_compatible(ty)
+        matches!(
+            ty.r#type,
+            ColumnType::Tiny
+                | ColumnType::Short
+                | ColumnType::Long
+                | ColumnType::Int24
+                | ColumnType::LongLong
+                | ColumnType::Bit
+        ) && ty.flags.contains(ColumnFlags::UNSIGNED)
     }
 }
 
