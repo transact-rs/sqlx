@@ -458,7 +458,7 @@ async fn it_caches_statements() -> anyhow::Result<()> {
     // `&str` queries are not persistent.
     let row = conn.fetch_one("SELECT 100 AS val").await?;
     let val: i32 = row.get("val");
-    assert_eq!(100, val);
+    assert_eq!(val, 100);
     assert_eq!(0, conn.cached_statements_size());
 
     // `Query` is persistent by default.
@@ -679,7 +679,7 @@ async fn issue_1467() -> anyhow::Result<()> {
                 .await?;
         } else {
             sqlx::query("INSERT INTO kv(k, v) VALUES (?, ?)")
-                .bind(key)
+                .bind(key).bind(value)
                 .execute(&mut *tx)
                 .await?;
         }
@@ -952,19 +952,19 @@ async fn test_multiple_set_rollback_hook_calls_drop_old_handler() -> anyhow::Res
         let mut conn = new::<Sqlite>().await?;
 
         let o = ref_counted_object.clone();
-        conn.lock_handle().await?.set_rollback_hook(move |_| {
+        conn.lock_handle().await?.set_rollback_hook(move || {
             println!("{o:?}");
         });
         assert_eq!(2, Arc::strong_count(&ref_counted_object));
 
         let o = ref_counted_object.clone();
-        conn.lock_handle().await?.set_rollback_hook(move |_| {
+        conn.lock_handle().await?.set_rollback_hook(move || {
             println!("{o:?}");
         });
         assert_eq!(2, Arc::strong_count(&ref_counted_object));
 
         let o = ref_counted_object.clone();
-        conn.lock_handle().await?.set_rollback_hook(move |_| {
+        conn.lock_handle().await?.set_rollback_hook(move || {
             println!("{o:?}");
         });
         assert_eq!(2, Arc::strong_count(&ref_counted_object));
