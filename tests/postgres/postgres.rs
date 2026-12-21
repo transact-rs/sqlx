@@ -2096,6 +2096,57 @@ async fn test_advisory_locks() -> anyhow::Result<()> {
 }
 
 #[sqlx_macros::test]
+async fn test_advisory_lock_release_now_cancel_safe() -> anyhow::Result<()> {
+    let url = dotenvy::var("DATABASE_URL")?;
+
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&url)
+        .await?;
+
+    let mut observer = new::<Postgres>().await?;
+    let lock = PgAdvisoryLock::new("sqlx-postgres-tests-release-now-cancel");
+
+    // Uncached unlock statement: polling once and dropping cancels the future
+    // during statement preparation before the unlock executes.
+    let guard = lock.acquire(pool.acquire().await?).await?;
+    assert!(futures_util::FutureExt::now_or_never(guard.release_now()).is_none());
+
+    let one: i32 = sqlx::query_scalar("SELECT 1").fetch_one(&pool).await?;
+    assert_eq!(one, 1);
+
+    let observer_guard = lock
+        .try_acquire(&mut observer)
+        .await?
+        .left()
+        .expect("advisory lock was still held after cancelling release_now()");
+    observer_guard.release_now().await?;
+
+    // Warm the statement cache on the pooled connection, then cancel release_now() again.
+    let conn = lock
+        .acquire(pool.acquire().await?)
+        .await?
+        .release_now()
+        .await?;
+    let guard = lock.acquire(conn).await?;
+    assert!(futures_util::FutureExt::now_or_never(guard.release_now()).is_none());
+
+    let one: i32 = sqlx::query_scalar("SELECT 1").fetch_one(&pool).await?;
+    assert_eq!(one, 1);
+
+    let observer_guard = lock
+        .try_acquire(&mut observer)
+        .await?
+        .left()
+        .expect("advisory lock was still held after cancelling cached release_now()");
+    observer_guard.release_now().await?;
+
+    pool.close().await;
+
+    Ok(())
+}
+
+#[sqlx_macros::test]
 async fn test_postgres_bytea_hex_deserialization_errors() -> anyhow::Result<()> {
     let mut conn = new::<Postgres>().await?;
     conn.execute("SET bytea_output = 'escape';").await?;
