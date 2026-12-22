@@ -409,6 +409,12 @@ impl StatementHandle {
     }
 
     pub(crate) fn reset(&mut self) -> Result<(), SqliteError> {
+        // Do not call sqlite3_clear_bindings here. Resetting keeps the current
+        // parameter values alive until the next bind or statement finalization,
+        // which avoids the reprepares that clear_bindings can trigger. The
+        // executor overwrites every parameter on the next execution and binds
+        // omitted parameters to NULL. Large TEXT or BLOB values may therefore
+        // remain allocated until that next execution, but this is intentional.
         // SAFETY: we have exclusive access to the handle
         unsafe {
             if sqlite3_reset(self.0.as_ptr()) != SQLITE_OK {
