@@ -7,12 +7,12 @@ use crate::{SqliteError, SqliteTypeInfo};
 use libsqlite3_sys::{
     sqlite3, sqlite3_bind_blob64, sqlite3_bind_double, sqlite3_bind_int, sqlite3_bind_int64,
     sqlite3_bind_null, sqlite3_bind_parameter_count, sqlite3_bind_parameter_name,
-    sqlite3_bind_text64, sqlite3_changes, sqlite3_clear_bindings, sqlite3_column_blob,
-    sqlite3_column_bytes, sqlite3_column_count, sqlite3_column_database_name,
-    sqlite3_column_decltype, sqlite3_column_double, sqlite3_column_int, sqlite3_column_int64,
-    sqlite3_column_name, sqlite3_column_origin_name, sqlite3_column_table_name,
-    sqlite3_column_type, sqlite3_column_value, sqlite3_db_handle, sqlite3_finalize, sqlite3_reset,
-    sqlite3_sql, sqlite3_step, sqlite3_stmt, sqlite3_stmt_readonly, sqlite3_table_column_metadata,
+    sqlite3_bind_text64, sqlite3_changes, sqlite3_column_blob, sqlite3_column_bytes,
+    sqlite3_column_count, sqlite3_column_database_name, sqlite3_column_decltype,
+    sqlite3_column_double, sqlite3_column_int, sqlite3_column_int64, sqlite3_column_name,
+    sqlite3_column_origin_name, sqlite3_column_table_name, sqlite3_column_type,
+    sqlite3_column_value, sqlite3_db_handle, sqlite3_finalize, sqlite3_reset, sqlite3_sql,
+    sqlite3_step, sqlite3_stmt, sqlite3_stmt_readonly, sqlite3_table_column_metadata,
     sqlite3_value, SQLITE_DONE, SQLITE_MISUSE, SQLITE_OK, SQLITE_ROW, SQLITE_TRANSIENT,
     SQLITE_UTF8,
 };
@@ -408,11 +408,13 @@ impl StatementHandle {
         Ok(from_utf8(self.column_blob(index))?)
     }
 
-    pub(crate) fn clear_bindings(&self) {
-        unsafe { sqlite3_clear_bindings(self.0.as_ptr()) };
-    }
-
     pub(crate) fn reset(&mut self) -> Result<(), SqliteError> {
+        // Do not call sqlite3_clear_bindings here. Resetting keeps the current
+        // parameter values alive until the next bind or statement finalization,
+        // which avoids the reprepares that clear_bindings can trigger. The
+        // executor overwrites every parameter on the next execution and binds
+        // omitted parameters to NULL. Large TEXT or BLOB values may therefore
+        // remain allocated until that next execution, but this is intentional.
         // SAFETY: we have exclusive access to the handle
         unsafe {
             if sqlite3_reset(self.0.as_ptr()) != SQLITE_OK {

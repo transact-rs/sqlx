@@ -134,7 +134,6 @@ impl VirtualStatement {
 
         for handle in self.handles.iter_mut() {
             handle.reset()?;
-            handle.clear_bindings();
         }
 
         Ok(())
