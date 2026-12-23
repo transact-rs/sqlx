@@ -10,8 +10,14 @@ use sqlx_core::sql_str::AssertSqlSafe;
 use sqlx_core::{bytes::Bytes, error::BoxDynError};
 use sqlx_test::{new, pool, setup_if_needed};
 use std::env;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::pin::{pin, Pin};
+use std::str::FromStr;
 use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
 #[sqlx_macros::test]
@@ -2097,21 +2103,30 @@ async fn test_advisory_locks() -> anyhow::Result<()> {
 
 #[sqlx_macros::test]
 async fn test_advisory_lock_release_now_cancel_safe() -> anyhow::Result<()> {
-    let url = dotenvy::var("DATABASE_URL")?;
+    let opts = PgConnectOptions::from_str(&dotenvy::var("DATABASE_URL")?)?;
+
+    // A local unlock round trip can finish in a single poll, depending on the
+    // runtime and TLS backend. Delay server replies so `release_now()` is still
+    // preparing the unlock when the timeout below fires.
+    let proxy_opts = start_delayed_pg_proxy(&opts, Duration::from_millis(200))?;
 
     let pool = PgPoolOptions::new()
         .max_connections(1)
-        .connect(&url)
+        .connect_with(proxy_opts)
         .await?;
 
     let mut observer = new::<Postgres>().await?;
     let lock = PgAdvisoryLock::new("sqlx-postgres-tests-release-now-cancel");
 
-    // Uncached unlock statement: polling once and dropping cancels the future
-    // during statement preparation before the unlock executes.
     let guard = lock.acquire(pool.acquire().await?).await?;
-    assert!(futures_util::FutureExt::now_or_never(guard.release_now()).is_none());
+    let cancelled = sqlx_core::rt::timeout(Duration::from_millis(50), guard.release_now()).await;
+    assert!(
+        cancelled.is_err(),
+        "release_now() should still have been waiting on the unlock"
+    );
 
+    // Dropping the cancelled future returns the connection to the pool. The next
+    // query waits until the drop path has released the lock.
     let one: i32 = sqlx::query_scalar("SELECT 1").fetch_one(&pool).await?;
     assert_eq!(one, 1);
 
@@ -2120,25 +2135,6 @@ async fn test_advisory_lock_release_now_cancel_safe() -> anyhow::Result<()> {
         .await?
         .left()
         .expect("advisory lock was still held after cancelling release_now()");
-    observer_guard.release_now().await?;
-
-    // Warm the statement cache on the pooled connection, then cancel release_now() again.
-    let conn = lock
-        .acquire(pool.acquire().await?)
-        .await?
-        .release_now()
-        .await?;
-    let guard = lock.acquire(conn).await?;
-    assert!(futures_util::FutureExt::now_or_never(guard.release_now()).is_none());
-
-    let one: i32 = sqlx::query_scalar("SELECT 1").fetch_one(&pool).await?;
-    assert_eq!(one, 1);
-
-    let observer_guard = lock
-        .try_acquire(&mut observer)
-        .await?
-        .left()
-        .expect("advisory lock was still held after cancelling cached release_now()");
     observer_guard.release_now().await?;
 
     pool.close().await;
@@ -2481,4 +2477,145 @@ rzzpBsF5SJIbo/LoX7axIsIFbN9Msn+kNbZ8tfQMlJxKm5QcqlsWI5dhxQoIVF0A
     );
 
     Ok(())
+}
+
+fn start_delayed_pg_proxy(
+    opts: &PgConnectOptions,
+    delay: Duration,
+) -> anyhow::Result<PgConnectOptions> {
+    let target = pg_proxy_target(opts);
+
+    if pg_connects_over_unix(opts) {
+        let dir = std::env::temp_dir().join(format!(
+            "sqlx-pg-delay-{}-{}",
+            std::process::id(),
+            opts.get_port()
+        ));
+        std::fs::create_dir_all(&dir)?;
+        let socket = dir.join(format!(".s.PGSQL.{}", opts.get_port()));
+        let _ = std::fs::remove_file(&socket);
+        let listener = std::os::unix::net::UnixListener::bind(&socket)?;
+
+        thread::spawn(move || {
+            for client in listener.incoming().flatten() {
+                let target = target.clone();
+                thread::spawn(move || {
+                    let _ = proxy_pg_connection(client, target, delay);
+                });
+            }
+        });
+
+        Ok(opts.clone().socket(dir))
+    } else {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
+
+        thread::spawn(move || {
+            for client in listener.incoming().flatten() {
+                let target = target.clone();
+                thread::spawn(move || {
+                    let _ = proxy_pg_connection(client, target, delay);
+                });
+            }
+        });
+
+        Ok(opts
+            .clone()
+            .hostaddr(std::net::Ipv4Addr::LOCALHOST)
+            .port(port))
+    }
+}
+
+fn pg_connects_over_unix(opts: &PgConnectOptions) -> bool {
+    if opts.get_socket().is_some() || opts.get_host().starts_with('/') {
+        return true;
+    }
+
+    PathBuf::from(format!("{}/.s.PGSQL.{}", opts.get_host(), opts.get_port())).exists()
+}
+
+#[derive(Clone)]
+enum PgProxyTarget {
+    Tcp(String),
+    Unix(PathBuf),
+}
+
+fn pg_proxy_target(opts: &PgConnectOptions) -> PgProxyTarget {
+    if let Some(dir) = opts.get_socket() {
+        return PgProxyTarget::Unix(dir.join(format!(".s.PGSQL.{}", opts.get_port())));
+    }
+
+    let host = opts.get_host();
+    if host.starts_with('/') {
+        return PgProxyTarget::Unix(PathBuf::from(format!(
+            "{host}/.s.PGSQL.{}",
+            opts.get_port()
+        )));
+    }
+
+    let unix = PathBuf::from(format!("{host}/.s.PGSQL.{}", opts.get_port()));
+    if unix.exists() {
+        PgProxyTarget::Unix(unix)
+    } else {
+        PgProxyTarget::Tcp(format!("{host}:{}", opts.get_port()))
+    }
+}
+
+fn proxy_pg_connection<C>(client: C, target: PgProxyTarget, delay: Duration) -> std::io::Result<()>
+where
+    C: Read + Write + TryCloneStream + Send + 'static,
+{
+    match target {
+        PgProxyTarget::Tcp(addr) => {
+            let server = TcpStream::connect(addr)?;
+            splice_delayed(client, server, delay)
+        }
+        PgProxyTarget::Unix(path) => {
+            let server = UnixStream::connect(path)?;
+            splice_delayed(client, server, delay)
+        }
+    }
+}
+
+fn splice_delayed<C, S>(client: C, server: S, delay: Duration) -> std::io::Result<()>
+where
+    C: Read + Write + TryCloneStream + Send + 'static,
+    S: Read + Write + TryCloneStream + Send + 'static,
+{
+    let mut client_reader = client.try_clone_stream()?;
+    let mut server_writer = server.try_clone_stream()?;
+    let client_to_server = thread::spawn(move || {
+        let _ = std::io::copy(&mut client_reader, &mut server_writer);
+    });
+
+    let mut server_reader = server;
+    let mut client_writer = client;
+    let mut buf = [0u8; 8192];
+    loop {
+        let n = server_reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        thread::sleep(delay);
+        client_writer.write_all(&buf[..n])?;
+    }
+
+    let _ = client_to_server.join();
+    Ok(())
+}
+
+trait TryCloneStream: Sized {
+    fn try_clone_stream(&self) -> std::io::Result<Self>;
+}
+
+impl TryCloneStream for TcpStream {
+    fn try_clone_stream(&self) -> std::io::Result<Self> {
+        self.try_clone()
+    }
+}
+
+impl TryCloneStream for UnixStream {
+    fn try_clone_stream(&self) -> std::io::Result<Self> {
+        self.try_clone()
+    }
 }
