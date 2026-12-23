@@ -264,7 +264,7 @@ default-features = false # Default features enable `aws-lc-rs`
 features = ["logging", "std", "tls12"]
 
 [dependencies]
-sqlx-core = { workspace = true, features = ["migrate"] }
+sqlx-core = { workspace = true }
 sqlx-macros = { workspace = true, optional = true }
 
 sqlx-mysql = { workspace = true, optional = true, default-features = false }
