@@ -356,11 +356,21 @@ impl<C: AsMut<PgConnection>> PgAdvisoryLockGuard<C> {
     /// If `pg_advisory_unlock()` returns `false`, a warning will be logged, both by SQLx as
     /// well as the Postgres server. This would only happen if the lock was released without
     /// using this guard, or the connection was swapped using [`std::mem::replace()`].
+    ///
+    /// # Cancel Safety
+    ///
+    /// If the future is dropped before the unlock completes, a `pg_advisory_unlock()` call is
+    /// queued on the connection and run the next time it is used (or when returned to a
+    /// [`PgPool`][crate::PgPool]). Note that if the unlock query was already sent to the server
+    /// before cancellation, the queued unlock may run a second time; for a re-entrant lock, this
+    /// could release an outer acquisition of the same lock.
     pub async fn release_now(mut self) -> Result<C> {
-        let (conn, released) = self
+        let (_, released) = self
             .lock
-            .force_release(self.conn.take().expect(NONE_ERR))
+            .force_release(self.conn.as_mut().expect(NONE_ERR).as_mut())
             .await?;
+
+        let conn = self.conn.take().expect(NONE_ERR);
 
         if !released {
             tracing::warn!(

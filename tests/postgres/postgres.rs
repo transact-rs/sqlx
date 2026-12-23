@@ -2096,6 +2096,53 @@ async fn test_advisory_locks() -> anyhow::Result<()> {
 }
 
 #[sqlx_macros::test]
+async fn test_advisory_lock_release_now_cancel_safe() -> anyhow::Result<()> {
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&dotenvy::var("DATABASE_URL")?)
+        .await?;
+
+    let mut observer = new::<Postgres>().await?;
+    let lock = PgAdvisoryLock::new("sqlx-postgres-tests-release-now-cancel");
+
+    let mut guard = lock.acquire(pool.acquire().await?).await?;
+
+    // A plain unlock can finish in a single poll. Leave a sleep running on this
+    // connection so `release_now()` has to wait before it can send the unlock.
+    let sleep_cancelled = sqlx_core::rt::timeout(
+        Duration::from_millis(300),
+        sqlx::query("SELECT pg_sleep(2)").execute(&mut *guard),
+    )
+    .await;
+    assert!(
+        sleep_cancelled.is_err(),
+        "the sleep should still have been running"
+    );
+
+    let cancelled = sqlx_core::rt::timeout(Duration::from_millis(300), guard.release_now()).await;
+    assert!(
+        cancelled.is_err(),
+        "release_now() should still have been waiting on the unlock"
+    );
+
+    // Dropping the cancelled future returns the connection to the pool. The next
+    // query waits until the abandoned sleep finishes and the drop path has run.
+    let one: i32 = sqlx::query_scalar("SELECT 1").fetch_one(&pool).await?;
+    assert_eq!(one, 1);
+
+    let observer_guard = lock
+        .try_acquire(&mut observer)
+        .await?
+        .left()
+        .expect("advisory lock was still held after cancelling release_now()");
+    observer_guard.release_now().await?;
+
+    pool.close().await;
+
+    Ok(())
+}
+
+#[sqlx_macros::test]
 async fn test_postgres_bytea_hex_deserialization_errors() -> anyhow::Result<()> {
     let mut conn = new::<Postgres>().await?;
     conn.execute("SET bytea_output = 'escape';").await?;
