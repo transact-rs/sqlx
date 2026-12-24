@@ -63,6 +63,19 @@ impl ExecuteIter<'_> {
 
         Ok(())
     }
+
+    /// Stop executing before the current statement has run to completion.
+    ///
+    /// Resetting a statement that has not returned `SQLITE_DONE` yet ends it early. In autocommit
+    /// mode that is where the implicit transaction commits, so `sqlite3_reset()` reports a failed
+    /// commit (e.g. a deferred constraint violation, `SQLITE_BUSY` or an I/O error); the changes
+    /// are rolled back in that case.
+    pub fn abandon(self) -> Result<(), Error> {
+        match self.statement.current() {
+            Some(statement) => statement.handle.reset().map_err(Into::into),
+            None => Ok(()),
+        }
+    }
 }
 
 impl Iterator for ExecuteIter<'_> {
