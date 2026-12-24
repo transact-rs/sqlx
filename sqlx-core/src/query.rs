@@ -1,8 +1,8 @@
-use std::{future, marker::PhantomData};
+use std::marker::PhantomData;
 
 use either::Either;
 use futures_core::stream::BoxStream;
-use futures_util::{StreamExt, TryFutureExt, TryStreamExt};
+use futures_util::{StreamExt, TryStreamExt};
 
 use crate::arguments::{Arguments, IntoArguments};
 use crate::database::{Database, HasStatementCache};
@@ -436,7 +436,19 @@ where
         F: 'e,
         O: 'e,
     {
-        self.fetch(executor).try_collect().await
+        // Stream adapters would be compiled again for every mapper type,
+        // and each `query!()` has its own.
+        let mut mapper = self.mapper;
+        let mut stream = executor.fetch_many(self.inner);
+        let mut rows = Vec::new();
+
+        while let Some(step) = stream.try_next().await? {
+            if let Either::Right(row) = step {
+                rows.push(mapper(row)?);
+            }
+        }
+
+        Ok(rows)
     }
 
     /// Execute the query, returning the first row or [`Error::RowNotFound`] otherwise.
@@ -460,13 +472,8 @@ where
         O: 'e,
     {
         self.fetch_optional(executor)
-            .and_then(|row| {
-                future::ready(match row {
-                    Some(row) => Ok(row),
-                    None => Err(Error::RowNotFound),
-                })
-            })
             .await
+            .and_then(|row| row.ok_or(Error::RowNotFound))
     }
 
     /// Execute the query, returning the first row or `None` otherwise.
