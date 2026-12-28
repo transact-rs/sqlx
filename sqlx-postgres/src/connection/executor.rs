@@ -53,6 +53,11 @@ async fn prepare(
         statement: id,
     })?;
 
+    // If preparation fails or is cancelled before caching, dropping the guard
+    // queues a Close for the named statement.
+    let close_statement = CloseStatement::new(conn, id);
+    let conn = &mut *close_statement.conn;
+
     if metadata.is_none() {
         // get the statement columns and parameters
         conn.inner
@@ -107,7 +112,40 @@ async fn prepare(
         conn.recv_ready_for_query().await?;
     }
 
+    close_statement.defuse();
     Ok((id, metadata))
+}
+
+struct CloseStatement<'c> {
+    conn: &'c mut PgConnection,
+    id: StatementId,
+    defuse: bool,
+}
+
+impl<'c> CloseStatement<'c> {
+    fn new(conn: &'c mut PgConnection, id: StatementId) -> Self {
+        Self {
+            conn,
+            id,
+            // The next unnamed Parse replaces any previous unnamed statement.
+            defuse: id == StatementId::UNNAMED,
+        }
+    }
+
+    fn defuse(mut self) {
+        self.defuse = true;
+    }
+}
+
+impl Drop for CloseStatement<'_> {
+    fn drop(&mut self) {
+        if !self.defuse {
+            // Drop cannot await I/O. The next wait_until_ready() flushes the
+            // buffered Close and Sync and reads through ReadyForQuery.
+            // PostgreSQL accepts Close even if Parse failed and the statement never existed.
+            self.conn.queue_statement_close(self.id);
+        }
+    }
 }
 
 async fn recv_desc_params(conn: &mut PgConnection) -> Result<ParameterDescription, Error> {
@@ -172,6 +210,14 @@ impl PgConnection {
 
         // all SYNC messages will return a ReadyForQuery
         self.inner.pending_ready_for_query_count += 1;
+    }
+
+    fn queue_statement_close(&mut self, id: StatementId) {
+        self.inner
+            .stream
+            .write_msg(Close::Statement(id))
+            .expect("failed to queue statement close message");
+        self.write_sync();
     }
 
     async fn get_or_prepare(
