@@ -69,7 +69,7 @@ impl Iterator for ExecuteIter<'_> {
     type Item = Result<Either<SqliteQueryResult, SqliteRow>, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let statement = if self.goto_next {
+        let mut statement = if self.goto_next {
             let statement = match self.statement.prepare_next(self.handle) {
                 Ok(Some(statement)) => statement,
                 Ok(None) => return None,
@@ -98,6 +98,7 @@ impl Iterator for ExecuteIter<'_> {
         match statement.handle.step() {
             Ok(true) => {
                 self.logger.increment_rows_returned();
+                statement.refresh_columns();
 
                 Some(Ok(Either::Right(SqliteRow::current(
                     statement.handle,
