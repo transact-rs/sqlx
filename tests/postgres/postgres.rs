@@ -1853,6 +1853,135 @@ async fn it_can_reuse_connection_after_cancelled_copy_out() -> anyhow::Result<()
 }
 
 #[sqlx_macros::test]
+async fn it_can_reuse_connection_after_cancelled_copy_in() -> anyhow::Result<()> {
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&dotenvy::var("DATABASE_URL")?)
+        .await?;
+
+    // The pool's only connection, so the cancelled COPY and the queries that
+    // follow all share it.
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&pool)
+        .await?;
+
+    {
+        let mut tx = pool.begin().await?;
+        // Each row takes 200 ms to check, so the COPY's reply is not in the
+        // socket yet when `finish()` is first polled.
+        tx.execute(
+            "CREATE TEMP TABLE slow (v int4 CHECK (pg_sleep(0.2)::text = '')) ON COMMIT DROP",
+        )
+        .await?;
+        let mut copy = tx.copy_in_raw("COPY slow FROM STDIN").await?;
+        copy.send("1\n".as_bytes()).await?;
+        // Cut `finish()` after `CopyDone` is sent, before `CommandComplete`
+        // is read.
+        tokio::select! {
+            biased;
+            _ = copy.finish() => unreachable!("finished"),
+            _ = std::future::ready(()) => {}
+        }
+        // `tx` is dropped here: its `ROLLBACK` is queued.
+    }
+
+    // Every later query must answer its own result, on the same connection.
+    for i in 0..4 {
+        let got = sqlx::query_scalar::<_, i32>("SELECT $1::int4")
+            .bind(i)
+            .fetch_one(&pool)
+            .await?;
+        assert_eq!(got, i);
+    }
+
+    let pid_after: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(
+        pid, pid_after,
+        "cancelled COPY must not cost the connection"
+    );
+
+    Ok(())
+}
+
+#[sqlx_macros::test]
+async fn it_can_reuse_connection_after_cancelled_copy_in_begin() -> anyhow::Result<()> {
+    use sqlx::postgres::PgPoolCopyExt;
+    use sqlx_core::rt::timeout;
+
+    let mut setup = new::<Postgres>().await?;
+    setup
+        .execute("DROP TABLE IF EXISTS _sqlx_copy_in_begin_cancel")
+        .await?;
+    setup
+        .execute("CREATE TABLE _sqlx_copy_in_begin_cancel (id INT)")
+        .await?;
+
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&dotenvy::var("DATABASE_URL")?)
+        .await?;
+
+    let mut lock = setup.begin().await?;
+    lock.execute("LOCK TABLE _sqlx_copy_in_begin_cancel IN ACCESS EXCLUSIVE MODE")
+        .await?;
+
+    // Start `COPY IN` while the table is locked: the server cannot reply yet.
+    let copy = async {
+        let copy = pool
+            .copy_in_raw("COPY _sqlx_copy_in_begin_cancel FROM STDIN")
+            .await?;
+        Ok::<_, sqlx::Error>(copy)
+    };
+    assert!(
+        timeout(Duration::from_millis(200), copy).await.is_err(),
+        "COPY IN should time out while the table is locked"
+    );
+
+    lock.commit().await?;
+
+    // The COPY must have been ended: later queries answer their own result.
+    let one: i32 = sqlx::query_scalar("SELECT 1").fetch_one(&pool).await?;
+    assert_eq!(one, 1);
+
+    // And a fresh COPY IN on the pool works end to end.
+    let mut copy = pool
+        .copy_in_raw("COPY _sqlx_copy_in_begin_cancel FROM STDIN")
+        .await?;
+    copy.send("1\n".as_bytes()).await?;
+    assert_eq!(copy.finish().await?, 1);
+
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM _sqlx_copy_in_begin_cancel")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(count, 1);
+
+    Ok(())
+}
+
+#[sqlx_macros::test]
+async fn it_can_reuse_connection_after_refused_copy_in() -> anyhow::Result<()> {
+    let mut conn = new::<Postgres>().await?;
+
+    // `COPY` from a table that does not exist: the server refuses the statement.
+    match conn.copy_in_raw("COPY no_such_table_xyz FROM STDIN").await {
+        Ok(_) => anyhow::bail!("refused COPY should error"),
+        Err(e) => assert!(matches!(e, sqlx::Error::Database(_)), "got: {e:?}"),
+    }
+
+    // The connection must be usable again.
+    let value = sqlx::query("select 1 + 1")
+        .try_map(|row: PgRow| row.try_get::<i32, _>(0))
+        .fetch_one(&mut conn)
+        .await?;
+
+    assert_eq!(2i32, value);
+
+    Ok(())
+}
+
+#[sqlx_macros::test]
 async fn it_encodes_custom_array_issue_1504() -> anyhow::Result<()> {
     use sqlx::encode::IsNull;
     use sqlx::postgres::{PgArgumentBuffer, PgTypeInfo};

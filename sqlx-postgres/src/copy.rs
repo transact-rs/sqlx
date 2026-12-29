@@ -12,7 +12,7 @@ use crate::ext::async_stream::TryAsyncStream;
 use crate::io::AsyncRead;
 use crate::message::{
     BackendMessageFormat, CommandComplete, CopyData, CopyDone, CopyFail, CopyInResponse,
-    CopyOutResponse, CopyResponseData, Query, ReadyForQuery,
+    CopyOutResponse, CopyResponseData, Query,
 };
 use crate::pool::{Pool, PoolConnection};
 use crate::Postgres;
@@ -148,20 +148,42 @@ pub struct PgCopyIn<C: DerefMut<Target = PgConnection>> {
 impl<C: DerefMut<Target = PgConnection>> PgCopyIn<C> {
     async fn begin(mut conn: C, statement: &str) -> Result<Self> {
         conn.wait_until_ready().await?;
-        conn.inner.stream.send(Query(statement)).await?;
+
+        // Queue the statement (instead of sending it) so the COPY's
+        // `ReadyForQuery` is counted: if this `begin` -- or the `finish()`
+        // that follows it -- is cut short, `wait_until_ready` drains the
+        // reply instead of leaving the connection one response behind.
+        conn.queue_simple_query(statement)?;
+        conn.inner.stream.flush().await?;
+
+        // Construct the `PgCopyIn` before awaiting the response, so that a
+        // cut here drops a `PgCopyIn` whose `Drop` ends the COPY with
+        // `CopyFail`. The response is filled in below before `begin` returns.
+        let mut copy_in = PgCopyIn {
+            conn: Some(conn),
+            response: CopyResponseData::default(),
+        };
+
+        let conn = copy_in
+            .conn
+            .as_deref_mut()
+            .expect("PgCopyIn::begin: conn taken");
 
         let response = match conn.inner.stream.recv_expect::<CopyInResponse>().await {
             Ok(res) => res.0,
             Err(e) => {
-                conn.inner.stream.recv().await?;
+                // The server refused the statement: take the connection out
+                // first so `Drop` does not send `CopyFail` outside COPY mode,
+                // then drain the `ReadyForQuery` the refusal owes.
+                let mut conn = copy_in.conn.take().expect("PgCopyIn::begin: conn taken");
+                conn.wait_until_ready().await?;
                 return Err(e);
             }
         };
 
-        Ok(PgCopyIn {
-            conn: Some(conn),
-            response,
-        })
+        copy_in.response = response;
+
+        Ok(copy_in)
     }
 
     /// Returns `true` if Postgres is expecting data in text or CSV format.
@@ -271,10 +293,16 @@ impl<C: DerefMut<Target = PgConnection>> PgCopyIn<C> {
                 match e.code() {
                     Some(Cow::Borrowed("57014")) => {
                         // postgres abort received error code
-                        conn.inner.stream.recv_expect::<ReadyForQuery>().await?;
+                        conn.wait_until_ready().await?;
                         Ok(())
                     }
-                    _ => Err(Error::Database(e)),
+                    _ => {
+                        // Any database error after `CopyFail` is still
+                        // followed by the COPY's `ReadyForQuery`: drain it so
+                        // the connection is left in step.
+                        conn.wait_until_ready().await?;
+                        Err(Error::Database(e))
+                    }
                 }
             }
             Err(e) => Err(e),
@@ -294,12 +322,16 @@ impl<C: DerefMut<Target = PgConnection>> PgCopyIn<C> {
         let cc: CommandComplete = match conn.inner.stream.recv_expect().await {
             Ok(cc) => cc,
             Err(e) => {
-                conn.inner.stream.recv().await?;
+                conn.wait_until_ready().await?;
                 return Err(e);
             }
         };
 
-        conn.inner.stream.recv_expect::<ReadyForQuery>().await?;
+        // Read the COPY's `ReadyForQuery` through `wait_until_ready` so the
+        // reply counted in `begin` is consumed here -- and, if this
+        // `finish()` is cut short after `CopyDone` was sent, by the next
+        // `wait_until_ready` on this connection instead.
+        conn.wait_until_ready().await?;
 
         Ok(cc.rows_affected())
     }
