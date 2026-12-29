@@ -141,7 +141,15 @@ where
         O: 'e,
         A: 'e,
     {
-        self.fetch(executor).try_collect().await
+        // Stream adapters would be compiled again for every output type.
+        let mut stream = executor.fetch(self.inner);
+        let mut rows = Vec::new();
+
+        while let Some(row) = stream.try_next().await? {
+            rows.push(O::from_row(&row)?);
+        }
+
+        Ok(rows)
     }
 
     /// Execute the query, returning the first row or [`Error::RowNotFound`] otherwise.
