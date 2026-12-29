@@ -95,6 +95,22 @@ async fn it_can_fail_at_querying() -> anyhow::Result<()> {
 }
 
 #[sqlx_macros::test]
+async fn it_fetch_optional_returns_error_after_first_row() -> anyhow::Result<()> {
+    let mut conn = new::<MySql>().await?;
+
+    let res = sqlx::raw_sql("SELECT 1; SELECT * FROM not_a_table")
+        .fetch_optional(&mut conn)
+        .await;
+    assert!(res.is_err(), "expected error, got {res:?}");
+
+    // the error must not leak into the next query
+    let v: i32 = sqlx::query_scalar("SELECT 2").fetch_one(&mut conn).await?;
+    assert_eq!(v, 2);
+
+    Ok(())
+}
+
+#[sqlx_macros::test]
 async fn it_executes() -> anyhow::Result<()> {
     let mut conn = new::<MySql>().await?;
 
