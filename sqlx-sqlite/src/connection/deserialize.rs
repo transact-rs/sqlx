@@ -189,14 +189,14 @@ impl SqliteOwnedBuf {
     ///
     /// # Safety:
     /// * The pointer must point to a valid allocation created by `sqlite3_malloc()`, or `NULL`.
-    unsafe fn from_raw(ptr: *mut u8, size: usize) -> Option<Self> {
+    pub(crate) unsafe fn from_raw(ptr: *mut u8, size: usize) -> Option<Self> {
         Some(Self {
             ptr: NonNull::new(ptr)?,
             size,
         })
     }
 
-    fn into_raw(self) -> (*mut u8, usize) {
+    pub(crate) fn into_raw(self) -> (*mut u8, usize) {
         let raw = (self.ptr.as_ptr(), self.size);
         // this is used in sqlite_deserialize and
         // underlying buffer must not be freed

@@ -178,6 +178,9 @@ sqlite-preupdate-hook = ["sqlx-sqlite/preupdate-hook"]
 # Requires `-DSQLITE_ENABLE_UNLOCK_NOTIFY` (set automatically with `sqlite-bundled`)
 sqlite-unlock-notify = ["sqlx-sqlite/unlock-notify"]
 
+#Enable use of the allocator API to easily handle buffers in Sqlite's memory (requires Rust 1.100)
+sqlite-allocator-api = ["sqlx-sqlite/sqlite-allocator-api"]
+
 # types
 json = ["sqlx-core/json", "sqlx-macros?/json", "sqlx-mysql?/json", "sqlx-postgres?/json", "sqlx-sqlite?/json"]
 
