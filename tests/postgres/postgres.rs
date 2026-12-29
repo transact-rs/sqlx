@@ -1,4 +1,4 @@
-use futures_util::{Stream, StreamExt, TryStreamExt};
+use futures_util::{FutureExt, Stream, StreamExt, TryStreamExt};
 
 use sqlx::postgres::types::Oid;
 use sqlx::postgres::{
@@ -867,6 +867,76 @@ async fn it_closes_statements_when_caching_is_disabled_issue_4328() -> anyhow::R
 
     let n: i64 = row.get("num_prepared_statements");
     assert_eq!(0, n, "no prepared statements should be open");
+
+    Ok(())
+}
+
+#[sqlx_macros::test]
+async fn it_closes_statements_when_dropped_during_prepare_issue_4606() -> anyhow::Result<()> {
+    let mut conn = new::<Postgres>().await?;
+    let mut blocker = new::<Postgres>().await?;
+    blocker
+        .execute("CREATE TABLE IF NOT EXISTS _sqlx_prepare_drop_4606 (id INT)")
+        .await?;
+
+    // Keep Parse pending even when the server can reply within the first poll.
+    let mut lock = blocker.begin().await?;
+    lock.execute("LOCK TABLE _sqlx_prepare_drop_4606 IN ACCESS EXCLUSIVE MODE")
+        .await?;
+
+    let sql = "SELECT $1::int4 WHERE NOT EXISTS (SELECT FROM _sqlx_prepare_drop_4606)";
+    let result = sqlx::query_scalar::<_, i32>(sql)
+        .bind(1i32)
+        .fetch_one(&mut conn)
+        .now_or_never();
+    assert!(result.is_none(), "expected the query to be pending");
+    lock.commit().await?;
+
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_prepared_statements")
+        .persistent(false)
+        .fetch_one(&mut conn)
+        .await?;
+
+    assert_eq!(conn.cached_statements_size(), 0);
+    assert_eq!(count, 0, "no prepared statements should be open");
+
+    Ok(())
+}
+
+#[sqlx_macros::test]
+async fn it_caches_statement_after_dropped_prepare_issue_4606() -> anyhow::Result<()> {
+    let mut conn = new::<Postgres>().await?;
+    let mut blocker = new::<Postgres>().await?;
+    blocker
+        .execute("CREATE TABLE IF NOT EXISTS _sqlx_prepare_retry_4606 (id INT)")
+        .await?;
+
+    // Keep Parse pending even when the server can reply within the first poll.
+    let mut lock = blocker.begin().await?;
+    lock.execute("LOCK TABLE _sqlx_prepare_retry_4606 IN ACCESS EXCLUSIVE MODE")
+        .await?;
+
+    let sql = "SELECT $1::int4 WHERE NOT EXISTS (SELECT FROM _sqlx_prepare_retry_4606)";
+    let result = sqlx::query_scalar::<_, i32>(sql)
+        .bind(1i32)
+        .fetch_one(&mut conn)
+        .now_or_never();
+    assert!(result.is_none(), "expected the query to be pending");
+    lock.commit().await?;
+
+    let value: i32 = sqlx::query_scalar(sql)
+        .bind(2i32)
+        .fetch_one(&mut conn)
+        .await?;
+
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_prepared_statements")
+        .persistent(false)
+        .fetch_one(&mut conn)
+        .await?;
+
+    assert_eq!(value, 2);
+    assert_eq!(conn.cached_statements_size(), 1);
+    assert_eq!(count, 1, "only the retry should remain prepared");
 
     Ok(())
 }
