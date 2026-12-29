@@ -322,7 +322,7 @@ The `tls-native-tls` feature uses the platform's native CA certificates by defau
     * May result in link errors if the SQLite version is too old. Version `3.20.0` or newer is recommended.
     * Can increase build time due to the use of bindgen.
 
--   `sqlite-preupdate-hook`: enables SQLite's [preupdate hook](https://sqlite.org/c3ref/preupdate_count.html) API.
+-   `sqlite-preupdate-hook`: enables SQLite's [preupdate hook](https://sqlite.org/c3ref/preupdate_blobwrite.html) API.
     * Exposed as a separate feature because it's generally not enabled by default.
     * Using this feature with `sqlite-unbundled` may cause linker failures if the system SQLite version does not support it.
 
