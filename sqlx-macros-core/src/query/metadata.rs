@@ -41,27 +41,25 @@ impl Metadata {
     pub fn workspace_root(&self) -> PathBuf {
         let mut root = self.workspace_root.lock().unwrap();
         if root.is_none() {
-            use serde::Deserialize;
             use std::process::Command;
 
             let cargo = crate::env("CARGO").unwrap();
 
+            // `cargo metadata` describes every package, which takes seconds in large workspaces.
             let output = Command::new(cargo)
-                .args(["metadata", "--format-version=1", "--no-deps"])
+                .args(["locate-project", "--workspace", "--message-format=plain"])
                 .current_dir(&self.manifest_dir)
                 .env_remove("__CARGO_FIX_PLZ")
                 .output()
-                .expect("Could not fetch metadata");
+                .expect("Could not locate the workspace");
 
-            #[derive(Deserialize)]
-            struct CargoMetadata {
-                workspace_root: PathBuf,
-            }
+            let manifest_path =
+                String::from_utf8(output.stdout).expect("Invalid `cargo locate-project` output");
+            let workspace_root = Path::new(manifest_path.trim_end())
+                .parent()
+                .expect("Invalid `cargo locate-project` output");
 
-            let metadata: CargoMetadata =
-                serde_json::from_slice(&output.stdout).expect("Invalid `cargo metadata` output");
-
-            *root = Some(metadata.workspace_root);
+            *root = Some(workspace_root.to_owned());
         }
         root.clone().unwrap()
     }
