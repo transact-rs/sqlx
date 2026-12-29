@@ -798,6 +798,56 @@ async fn it_caches_statements() -> anyhow::Result<()> {
 }
 
 #[sqlx_macros::test]
+async fn it_reprepares_cached_statements_when_parameter_types_change() -> anyhow::Result<()> {
+    let mut conn = new::<Postgres>().await?;
+
+    conn.execute("CREATE TEMPORARY TABLE orders (total INT8 NOT NULL)")
+        .await?;
+    conn.execute("INSERT INTO orders (total) VALUES (1000000000000), (2000000000000)")
+        .await?;
+
+    let sql = "SELECT COUNT(*) FROM orders WHERE total = $1";
+
+    let count: i64 = sqlx::query_scalar(sql)
+        .bind(2_000_000_000_000_i64)
+        .fetch_one(&mut conn)
+        .await?;
+    assert_eq!(count, 1);
+
+    // the cached statement takes an INT8, which would read these FLOAT8 bytes as a different number
+    let count: i64 = sqlx::query_scalar(sql)
+        .bind(2_000_000_000_000_f64)
+        .fetch_one(&mut conn)
+        .await?;
+    assert_eq!(count, 1);
+
+    // and would reject these four INT4 bytes as an INT8 (#2885)
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM orders WHERE total > $1")
+        .bind(0_i64)
+        .fetch_one(&mut conn)
+        .await?;
+    assert_eq!(count, 2);
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM orders WHERE total > $1")
+        .bind(0_i32)
+        .fetch_one(&mut conn)
+        .await?;
+    assert_eq!(count, 2);
+
+    // the replaced statements are closed, so each SQL string keeps one statement
+    assert_eq!(2, conn.cached_statements_size());
+
+    // binding the same types again reuses the cached statement
+    let count: i64 = sqlx::query_scalar(sql)
+        .bind(1_000_000_000_000_f64)
+        .fetch_one(&mut conn)
+        .await?;
+    assert_eq!(count, 1);
+    assert_eq!(2, conn.cached_statements_size());
+
+    Ok(())
+}
+
+#[sqlx_macros::test]
 async fn it_closes_statement_from_cache_issue_470() -> anyhow::Result<()> {
     sqlx_test::setup_if_needed();
 
