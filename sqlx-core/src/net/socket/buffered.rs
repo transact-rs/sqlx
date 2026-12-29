@@ -301,9 +301,22 @@ impl ReadBuffer {
     }
 
     fn reserve(&mut self, amt: usize) {
-        if let Some(additional) = amt.checked_sub(self.available.capacity()) {
+        let Some(additional) = amt.checked_sub(self.available.capacity()) else {
+            return;
+        };
+
+        if self.read.is_empty() {
             self.available.reserve(additional);
+            return;
         }
+
+        // `available.reserve()` would move it to a new allocation while `read` stays behind
+        // in the old one, and every `advance()` after that copies instead of `unsplit`ting.
+        // Move the unread bytes over too, so both halves share the new allocation again.
+        let mut buf = BytesMut::with_capacity(cmp::max(self.read.len() + amt, DEFAULT_BUF_SIZE));
+        buf.extend_from_slice(&self.read);
+        self.read = buf.split();
+        self.available = buf;
     }
 
     fn advance(&mut self, amt: usize) {
@@ -325,5 +338,31 @@ impl ReadBuffer {
             // We should be warning the user not to call this often.
             self.available = BytesMut::with_capacity(DEFAULT_BUF_SIZE);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reserve_keeps_read_and_available_contiguous() {
+        let mut buf = ReadBuffer {
+            read: BytesMut::new(),
+            available: BytesMut::with_capacity(DEFAULT_BUF_SIZE),
+        };
+
+        buf.available.resize(DEFAULT_BUF_SIZE, 0);
+        buf.advance(DEFAULT_BUF_SIZE);
+
+        // a message handed out to the caller keeps the old allocation shared
+        let _msg = buf.read.split_to(DEFAULT_BUF_SIZE - 10).freeze();
+
+        buf.reserve(DEFAULT_BUF_SIZE);
+
+        let read_end = buf.read.as_ptr() as usize + buf.read.len();
+        assert_eq!(read_end, buf.available.as_ptr() as usize);
+        assert_eq!(buf.read.len(), 10);
+        assert!(buf.available.capacity() >= DEFAULT_BUF_SIZE);
     }
 }
