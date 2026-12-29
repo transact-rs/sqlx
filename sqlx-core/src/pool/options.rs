@@ -5,6 +5,7 @@ use crate::pool::inner::PoolInner;
 use crate::pool::Pool;
 use futures_core::future::BoxFuture;
 use log::LevelFilter;
+use std::borrow::Cow;
 use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -43,6 +44,7 @@ use std::time::{Duration, Instant};
 /// so having the closure return `Pin<Box<dyn Future>` directly is the path of least resistance from
 /// the perspectives of both API designer and consumer.
 pub struct PoolOptions<DB: Database> {
+    pub(crate) name: Option<Cow<'static, str>>,
     pub(crate) test_before_acquire: bool,
     pub(crate) after_connect: Option<
         Arc<
@@ -93,6 +95,7 @@ pub struct PoolOptions<DB: Database> {
 impl<DB: Database> Clone for PoolOptions<DB> {
     fn clone(&self) -> Self {
         PoolOptions {
+            name: self.name.clone(),
             test_before_acquire: self.test_before_acquire,
             after_connect: self.after_connect.clone(),
             before_acquire: self.before_acquire.clone(),
@@ -143,6 +146,7 @@ impl<DB: Database> PoolOptions<DB> {
     pub fn new() -> Self {
         Self {
             // User-specifiable routines
+            name: None,
             after_connect: None,
             before_acquire: None,
             after_release: None,
@@ -210,6 +214,15 @@ impl<DB: Database> PoolOptions<DB> {
     /// Get the minimum number of connections to maintain at all times.
     pub fn get_min_connections(&self) -> u32 {
         self.min_connections
+    }
+
+    /// Set a name for this pool to include in `sqlx::pool::acquire` tracing events.
+    ///
+    /// The name is recorded as the `pool_name` field for both regular and slow acquire
+    /// events. If no name is set, the field is omitted.
+    pub fn name(mut self, name: impl Into<Cow<'static, str>>) -> Self {
+        self.name = Some(name.into());
+        self
     }
 
     /// Enable logging of time taken to acquire a connection from the connection pool via
@@ -585,6 +598,7 @@ impl<DB: Database> PoolOptions<DB> {
 impl<DB: Database> Debug for PoolOptions<DB> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_struct("PoolOptions")
+            .field("name", &self.name)
             .field("max_connections", &self.max_connections)
             .field("min_connections", &self.min_connections)
             .field("connect_timeout", &self.acquire_timeout)
@@ -592,5 +606,21 @@ impl<DB: Database> Debug for PoolOptions<DB> {
             .field("idle_timeout", &self.idle_timeout)
             .field("test_before_acquire", &self.test_before_acquire)
             .finish()
+    }
+}
+
+#[cfg(all(test, feature = "any"))]
+mod tests {
+    use super::PoolOptions;
+    use crate::any::Any;
+
+    #[test]
+    fn pool_name_defaults_to_none_and_is_preserved_by_clone() {
+        let unnamed = PoolOptions::<Any>::new();
+        assert!(unnamed.name.is_none());
+
+        let named = PoolOptions::<Any>::new().name("reader");
+        assert_eq!(named.name.as_deref(), Some("reader"));
+        assert_eq!(named.clone().name.as_deref(), Some("reader"));
     }
 }
