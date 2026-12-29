@@ -140,30 +140,62 @@ impl SqliteConnectOptions {
         let mut url = Url::parse(&format!("sqlite://{filename_encoded}"))
             .expect("BUG: generated un-parseable URL");
 
+        self.append_params(&mut url.query_pairs_mut());
+        url
+    }
+
+    fn append_params(
+        &self,
+        params: &mut form_urlencoded::Serializer<'_, impl form_urlencoded::Target>,
+    ) {
         let mode = match (self.in_memory, self.create_if_missing, self.read_only) {
             (true, _, _) => "memory",
             (false, true, _) => "rwc",
             (false, false, true) => "ro",
             (false, false, false) => "rw",
         };
-        url.query_pairs_mut().append_pair("mode", mode);
+        params.append_pair("mode", mode);
 
         let cache = match self.shared_cache {
             true => "shared",
             false => "private",
         };
-        url.query_pairs_mut().append_pair("cache", cache);
+        params.append_pair("cache", cache);
 
         if self.immutable {
-            url.query_pairs_mut().append_pair("immutable", "true");
+            params.append_pair("immutable", "true");
         }
 
         if let Some(vfs) = &self.vfs {
-            url.query_pairs_mut().append_pair("vfs", vfs);
+            params.append_pair("vfs", vfs);
         }
-
-        url
     }
+}
+
+// SQLite ATTACH takes a file: URI, not a SQLx connection URL. Preserve relative
+// paths (including their case) and escape literal query and fragment delimiters.
+pub(crate) fn attachment_uri(url: &str) -> Result<String, Error> {
+    let path = url
+        .strip_prefix("sqlite:")
+        .ok_or_else(|| Error::config("expected a SQLite URL for ATTACH"))?;
+    let path = path.strip_prefix("//").unwrap_or(path);
+    let (file, query) = path.split_once('?').unwrap_or((path, ""));
+    if file.is_empty() || file.contains('#') {
+        return Err(Error::config("invalid database path for SQLite ATTACH"));
+    }
+    let options = SqliteConnectOptions::from_db_and_params(file, Some(query))?;
+    let bytes = options.filename.as_os_str().as_encoded_bytes();
+    if bytes.contains(&0) {
+        return Err(Error::config("invalid database path for SQLite ATTACH"));
+    }
+    let uri = format!(
+        "file:{}?",
+        percent_encode(bytes, percent_encoding::NON_ALPHANUMERIC)
+    );
+    let len = uri.len();
+    let mut params = form_urlencoded::Serializer::for_suffix(uri, len);
+    options.append_params(&mut params);
+    Ok(params.finish())
 }
 
 impl FromStr for SqliteConnectOptions {
@@ -231,5 +263,20 @@ fn it_returns_the_parsed_url() -> Result<(), Error> {
     let expected_url = Url::parse(url).unwrap();
     assert_eq!(options.build_url(), expected_url);
 
+    Ok(())
+}
+
+#[test]
+fn attachment_uri_preserves_relative_paths() -> Result<(), Error> {
+    let uri = attachment_uri("sqlite://My%20Files/One%23Two.db?mode=ro&cache=shared")?;
+    let (file, params) = uri.split_once('?').unwrap();
+    assert_eq!(
+        percent_decode_str(file).decode_utf8().unwrap(),
+        "file:My Files/One#Two.db"
+    );
+    assert_eq!(params, "mode=ro&cache=shared");
+    assert!(attachment_uri("sqlite://").is_err());
+    assert!(attachment_uri("sqlite://missing.db?mode=other").is_err());
+    assert!(attachment_uri("postgres://localhost/other").is_err());
     Ok(())
 }

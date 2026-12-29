@@ -28,8 +28,7 @@ mod output;
 pub struct QueryDriver {
     db_name: &'static str,
     url_schemes: &'static [&'static str],
-    expand:
-        fn(&Config, QueryMacroInput, QueryDataSource, Option<&Path>) -> crate::Result<TokenStream>,
+    expand: fn(&Config, QueryMacroInput, QueryDataSource, &MacrosEnv) -> crate::Result<TokenStream>,
 }
 
 impl QueryDriver {
@@ -122,12 +121,7 @@ pub fn expand_input<'a>(
 
     for driver in drivers {
         if data_source.matches_driver(driver) {
-            return (driver.expand)(
-                &metadata.config,
-                input,
-                data_source,
-                metadata_env.offline_dir.as_deref(),
-            );
+            return (driver.expand)(&metadata.config, input, data_source, &metadata_env);
         }
     }
 
@@ -152,7 +146,7 @@ fn expand_with<DB: DatabaseExt>(
     config: &Config,
     input: QueryMacroInput,
     data_source: QueryDataSource,
-    offline_dir: Option<&Path>,
+    env: &MacrosEnv,
 ) -> crate::Result<TokenStream>
 where
     Describe<DB>: DescribeExt,
@@ -161,8 +155,16 @@ where
         // If the build is offline, the cache is our input so it's pointless to also write data for it.
         QueryDataSource::Cached(dyn_data) => (QueryData::from_dyn_data(dyn_data)?, None),
         QueryDataSource::Live { database_url, .. } => {
-            let describe = DB::describe_blocking(&input.sql, database_url, &config.drivers)?;
-            (QueryData::from_describe(&input.sql, describe), offline_dir)
+            let describe = DB::describe_blocking_with_urls(
+                &input.sql,
+                database_url,
+                &config.drivers,
+                &env.attachment_urls,
+            )?;
+            (
+                QueryData::from_describe(&input.sql, describe),
+                env.offline_dir.as_deref(),
+            )
         }
     };
 

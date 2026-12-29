@@ -165,6 +165,7 @@ pub fn describe_blocking(
     query: &str,
     database_url: &str,
     driver_config: &config::drivers::Config,
+    attachment_urls: &sqlx_core::HashMap<String, String>,
 ) -> Result<Describe<Sqlite>, Error> {
     let mut opts: SqliteConnectOptions = database_url.parse()?;
 
@@ -177,7 +178,54 @@ pub fn describe_blocking(
     connection::execute::iter(&mut conn, AssertSqlSafe(opts.pragma_string()), None, false)?
         .finish()?;
 
+    for db in &driver_config.sqlite.attach {
+        let url = attachment_urls.get(&db.url_var).ok_or_else(|| {
+            Error::config(format!(
+                "set {} to attach SQLite schema {:?}",
+                db.url_var, db.schema
+            ))
+        })?;
+        let mut args = SqliteArguments::default();
+        args.add(options::attachment_uri(url)?)
+            .map_err(Error::Encode)?;
+        args.add(&db.schema).map_err(Error::Encode)?;
+        connection::execute::iter(&mut conn, "ATTACH DATABASE ? AS ?", Some(args), false)?
+            .finish()?;
+    }
+
     connection::describe::describe(&mut conn, AssertSqlSafe(query.to_string()).into_sql_str())
 
     // SQLite database is closed immediately when `conn` is dropped
+}
+
+#[test]
+fn describe_attached_databases() -> Result<(), Error> {
+    use config::drivers::{Config, SqliteAttach};
+    let mut config = Config::default();
+    for schema in ["live", "old 'tweets'"] {
+        config.sqlite.attach.push(SqliteAttach {
+            url_var: "TWEETS_URL".into(),
+            schema: schema.into(),
+        });
+    }
+
+    let query = r#"SELECT a.text, b.text FROM live.tweet a
+                   LEFT JOIN "old 'tweets'".tweet b ON a.id = b.id"#;
+    let mut urls = sqlx_core::HashMap::new();
+    let err = describe_blocking(query, "sqlite::memory:", &config, &urls).unwrap_err();
+    assert!(err.to_string().contains("TWEETS_URL"));
+
+    urls.insert(
+        "TWEETS_URL".into(),
+        concat!(
+            "sqlite://",
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tests/sqlite/sqlite.db?mode=ro"
+        )
+        .into(),
+    );
+    let info = describe_blocking(query, "sqlite::memory:", &config, &urls)?;
+    assert_eq!(info.nullable(0), Some(false));
+    assert_eq!(info.nullable(1), Some(true));
+    Ok(())
 }

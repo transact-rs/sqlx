@@ -31,6 +31,17 @@ pub trait DatabaseExt: Database + TypeChecking {
         driver_config: &config::drivers::Config,
     ) -> sqlx_core::Result<Describe<Self>>;
 
+    /// Describe a query with additional database URLs resolved by the macros.
+    /// Drivers that only need the primary database keep their existing behavior.
+    fn describe_blocking_with_urls(
+        query: &str,
+        database_url: &str,
+        driver_config: &config::drivers::Config,
+        _attachment_urls: &sqlx_core::HashMap<String, String>,
+    ) -> sqlx_core::Result<Describe<Self>> {
+        Self::describe_blocking(query, database_url, driver_config)
+    }
+
     /// Prepare a freshly-opened connection used by the query macros for `describe`.
     ///
     /// Defaults to a no-op. Postgres overrides this to force a generic query plan,

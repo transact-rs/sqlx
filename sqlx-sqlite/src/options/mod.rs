@@ -5,6 +5,7 @@ mod connect;
 mod journal_mode;
 mod locking_mode;
 mod parse;
+pub(crate) use parse::attachment_uri;
 mod synchronous;
 
 use crate::connection::LogSettings;
