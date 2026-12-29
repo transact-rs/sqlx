@@ -28,7 +28,7 @@ pub struct PgListener {
     pool: Pool<Postgres>,
     connection: Option<PoolConnection<Postgres>>,
     buffer_rx: mpsc::UnboundedReceiver<Notification>,
-    buffer_tx: Option<mpsc::UnboundedSender<Notification>>,
+    buffer_tx: mpsc::UnboundedSender<Notification>,
     channels: Vec<String>,
     ignore_close_event: bool,
     eager_reconnect: bool,
@@ -62,13 +62,13 @@ impl PgListener {
 
         // Setup a notification buffer
         let (sender, receiver) = mpsc::unbounded();
-        connection.inner.stream.notifications = Some(sender);
+        connection.inner.stream.notifications = Some(sender.clone());
 
         Ok(Self {
             pool: pool.clone(),
             connection: Some(connection),
             buffer_rx: receiver,
-            buffer_tx: None,
+            buffer_tx: sender,
             channels: Vec::new(),
             ignore_close_event: false,
             eager_reconnect: true,
@@ -174,15 +174,27 @@ impl PgListener {
 
     #[inline]
     async fn connect_if_needed(&mut self) -> Result<(), Error> {
+        struct PendingConnection(Option<PoolConnection<Postgres>>);
+
+        impl Drop for PendingConnection {
+            fn drop(&mut self) {
+                if let Some(mut conn) = self.0.take() {
+                    conn.inner.stream.notifications = None;
+                    conn.close_on_drop();
+                }
+            }
+        }
+
         if self.connection.is_none() {
-            let mut connection = self.pool.acquire().await?;
-            connection.inner.stream.notifications = self.buffer_tx.take();
+            let mut guard = PendingConnection(Some(self.pool.acquire().await?));
+            let connection = guard.0.as_mut().expect("pending connection");
+            connection.inner.stream.notifications = Some(self.buffer_tx.clone());
 
             connection
                 .execute(AssertSqlSafe(build_listen_all_query(&self.channels)))
                 .await?;
 
-            self.connection = Some(connection);
+            self.connection = guard.0.take();
         }
 
         Ok(())
@@ -264,7 +276,7 @@ impl PgListener {
             // update self state
             Err(Error::Io(_)) => {
                 if let Some(mut conn) = self.connection.take() {
-                    self.buffer_tx = conn.inner.stream.notifications.take();
+                    conn.inner.stream.notifications = None;
                     // Close the connection in a background task, so we can continue.
                     conn.close_on_drop();
                 }
@@ -361,6 +373,7 @@ impl PgListener {
 impl Drop for PgListener {
     fn drop(&mut self) {
         if let Some(mut conn) = self.connection.take() {
+            conn.inner.stream.notifications = None;
             let fut = async move {
                 let _ = conn.execute("UNLISTEN *").await;
 
