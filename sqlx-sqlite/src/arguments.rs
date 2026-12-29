@@ -104,7 +104,8 @@ impl SqliteArguments {
                 // discuss configuring this somehow
                 // Note that the query macros have a different way of enforcing
                 // argument arity
-                break;
+                SqliteArgumentValue::Null.bind(handle, param_i)?;
+                continue;
             }
 
             self.values.0[n - 1].bind(handle, param_i)?;
