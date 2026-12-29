@@ -1428,6 +1428,179 @@ async fn it_resets_depth_when_sqlite_auto_rolls_back() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Names of the databases attached to `conn` (always includes `main`).
+async fn attached_databases(conn: &mut SqliteConnection) -> anyhow::Result<Vec<String>> {
+    Ok(sqlx::query_scalar("SELECT name FROM pragma_database_list")
+        .fetch_all(conn)
+        .await?)
+}
+
+/// A pool with a single connection to a file database in `dir`, so the next
+/// `acquire()` is guaranteed to return the same connection.
+///
+/// The main database must be a file: with an in-memory main database,
+/// SQLite would also open the databases we `ATTACH` in memory.
+async fn single_connection_file_pool(dir: &tempfile::TempDir) -> anyhow::Result<SqlitePool> {
+    let options = SqliteConnectOptions::new()
+        .filename(dir.path().join("main.db"))
+        .create_if_missing(true);
+
+    Ok(SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await?)
+}
+
+// https://github.com/transact-rs/sqlx/issues/4471
+#[sqlx_macros::test]
+async fn it_can_commit_into_connection_from_pool() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let other_path = dir.path().join("other.db");
+    let other_path = other_path.to_str().unwrap();
+
+    let pool = single_connection_file_pool(&dir).await?;
+
+    let mut tx = pool.begin().await?;
+
+    sqlx::query("ATTACH DATABASE ? AS other")
+        .bind(other_path)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("CREATE TABLE other.t (x INTEGER)")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO other.t VALUES (1)")
+        .execute(&mut *tx)
+        .await?;
+
+    // `DETACH` fails while the transaction is open.
+    assert!(sqlx::query("DETACH DATABASE other")
+        .execute(&mut *tx)
+        .await
+        .is_err());
+
+    let mut conn = tx.commit_into_connection().await?;
+
+    // Same connection: `other` is still attached, and the transaction is closed.
+    assert!(!conn.is_in_transaction());
+    assert_eq!(attached_databases(&mut conn).await?, ["main", "other"]);
+
+    sqlx::query("DETACH DATABASE other")
+        .execute(&mut *conn)
+        .await?;
+    drop(conn);
+
+    // The connection went back to the pool without `other` attached.
+    let mut conn = pool.acquire().await?;
+    assert_eq!(attached_databases(&mut conn).await?, ["main"]);
+
+    // The insert was committed.
+    let mut other = SqliteConnectOptions::new()
+        .filename(other_path)
+        .connect()
+        .await?;
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM t")
+        .fetch_one(&mut other)
+        .await?;
+    assert_eq!(count, 1);
+
+    Ok(())
+}
+
+#[sqlx_macros::test]
+async fn it_can_rollback_into_connection_from_pool() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let other_path = dir.path().join("other.db");
+    let other_path = other_path.to_str().unwrap();
+
+    let pool = single_connection_file_pool(&dir).await?;
+
+    {
+        let mut conn = pool.acquire().await?;
+        sqlx::query("ATTACH DATABASE ? AS other")
+            .bind(other_path)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("CREATE TABLE other.t (x INTEGER)")
+            .execute(&mut *conn)
+            .await?;
+    }
+
+    let mut tx = pool.begin().await?;
+    sqlx::query("INSERT INTO other.t VALUES (1)")
+        .execute(&mut *tx)
+        .await?;
+
+    let mut conn = tx.rollback_into_connection().await?;
+
+    assert!(!conn.is_in_transaction());
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM other.t")
+        .fetch_one(&mut *conn)
+        .await?;
+    assert_eq!(count, 0);
+
+    sqlx::query("DETACH DATABASE other")
+        .execute(&mut *conn)
+        .await?;
+    assert_eq!(attached_databases(&mut conn).await?, ["main"]);
+
+    Ok(())
+}
+
+#[sqlx_macros::test]
+async fn it_can_commit_into_connection_when_borrowed() -> anyhow::Result<()> {
+    let mut conn = SqliteConnectOptions::new()
+        .in_memory(true)
+        .connect()
+        .await?;
+
+    conn.execute("CREATE TABLE t (x INTEGER)").await?;
+
+    let mut tx = conn.begin().await?;
+    sqlx::query("INSERT INTO t VALUES (1)")
+        .execute(&mut *tx)
+        .await?;
+
+    // The borrow of `conn` is handed back.
+    let borrowed = tx.commit_into_connection().await?;
+    assert!(!borrowed.is_in_transaction());
+    drop(borrowed);
+
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM t")
+        .fetch_one(&mut conn)
+        .await?;
+    assert_eq!(count, 1);
+
+    Ok(())
+}
+
+#[sqlx_macros::test]
+async fn it_can_rollback_into_connection_when_borrowed() -> anyhow::Result<()> {
+    let mut conn = SqliteConnectOptions::new()
+        .in_memory(true)
+        .connect()
+        .await?;
+
+    conn.execute("CREATE TABLE t (x INTEGER)").await?;
+
+    let mut tx = conn.begin().await?;
+    sqlx::query("INSERT INTO t VALUES (1)")
+        .execute(&mut *tx)
+        .await?;
+
+    // The borrow of `conn` is handed back after rolling back.
+    let borrowed = tx.rollback_into_connection().await?;
+    assert!(!borrowed.is_in_transaction());
+    drop(borrowed);
+
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM t")
+        .fetch_one(&mut conn)
+        .await?;
+    assert_eq!(count, 0);
+
+    Ok(())
+}
+
 fn transaction_state(handle: &mut LockedSqliteHandle) -> SqliteTransactionState {
     use libsqlite3_sys::{sqlite3_txn_state, SQLITE_TXN_NONE, SQLITE_TXN_READ, SQLITE_TXN_WRITE};
 
