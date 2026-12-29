@@ -570,6 +570,27 @@ async fn it_resets_prepared_statement_after_fetch_many() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[sqlx_macros::test]
+async fn it_selects_column_with_unrecognized_declared_type() -> anyhow::Result<()> {
+    let mut conn = new::<Sqlite>().await?;
+
+    // `UNRECOGNIZED` maps to no `DataType`, so the column's type info falls back to the
+    // value's runtime type.
+    conn.execute("CREATE TEMPORARY TABLE foobar (v UNRECOGNIZED)")
+        .await?;
+    conn.execute("INSERT INTO foobar VALUES ('hello')").await?;
+
+    let row = sqlx::query("SELECT v FROM foobar")
+        .fetch_one(&mut conn)
+        .await?;
+    let v: String = row.try_get("v")?;
+    assert_eq!(v, "hello");
+
+    conn.execute("DROP TABLE foobar").await?;
+
+    Ok(())
+}
+
 // https://github.com/launchbadge/sqlx/issues/1300
 #[sqlx_macros::test]
 async fn concurrent_resets_dont_segfault() {

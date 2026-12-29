@@ -24,6 +24,14 @@ use std::slice::from_raw_parts;
 use std::str::from_utf8;
 use std::sync::Arc;
 
+/// Returns `None` for a declared type that is not valid UTF-8 or names no known type,
+/// so callers fall back to the value's runtime type.
+fn decltype_type_info(decl: &[u8]) -> Option<SqliteTypeInfo> {
+    let ty: DataType = from_utf8(decl).ok()?.parse().ok()?;
+
+    Some(SqliteTypeInfo(ty))
+}
+
 #[derive(Debug)]
 pub(crate) struct StatementHandle(NonNull<sqlite3_stmt>);
 
@@ -202,11 +210,7 @@ impl StatementHandle {
                 return None;
             }
 
-            let decl = from_utf8(CStr::from_ptr(decl).to_bytes())
-                .expect("sqlite3_column_decltype() returned non-UTF-8 string");
-            let ty: DataType = decl.parse().ok()?;
-
-            Some(SqliteTypeInfo(ty))
+            decltype_type_info(CStr::from_ptr(decl).to_bytes())
         }
     }
 
@@ -465,4 +469,14 @@ impl Drop for StatementHandle {
             }
         }
     }
+}
+
+#[test]
+fn test_decltype_type_info() {
+    assert_eq!(
+        decltype_type_info(b"INTEGER"),
+        Some(SqliteTypeInfo(DataType::Integer))
+    );
+    assert_eq!(decltype_type_info(b"NOT A KNOWN TYPE"), None);
+    assert_eq!(decltype_type_info(b"\xff\xfeTEXT"), None);
 }
