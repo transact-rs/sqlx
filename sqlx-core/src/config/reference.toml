@@ -49,6 +49,12 @@ unsafe-load-extensions = [
 	{ path = "vsv_renamed", entrypoint = "sqlite3_vsv_init" },
 ]
 
+# Attach an additional database for compile-time query checking only.
+# Repeat this section for each database. Attach them separately at runtime.
+[[drivers.sqlite.attach]]
+url-var = "ACCOUNTS_DATABASE_URL"
+schema = "accounts"
+
 # Configure external drivers in macros and sqlx-cli.
 #
 # These keys are only validated when the external driver tries to parse them,

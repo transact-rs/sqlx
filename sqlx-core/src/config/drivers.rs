@@ -69,6 +69,16 @@ pub struct PgConfig {
     serde(default, rename_all = "kebab-case", deny_unknown_fields)
 )]
 pub struct SqliteConfig {
+    /// Additional databases to attach before checking queries in the query macros.
+    ///
+    /// Each entry names an environment variable containing a SQLite URL and a
+    /// schema name for use in queries, e.g. `SELECT * FROM accounts.users`.
+    /// As with `DATABASE_URL`, environment variables take precedence over `.env`.
+    ///
+    /// This does not attach databases at run time or during migrations.
+    /// Applications must attach the same schemas on each connection they use.
+    pub attach: Vec<SqliteAttach>,
+
     /// Specify extensions to load, either by name or by path.
     ///
     /// Paths should be relative to the workspace root.
@@ -103,6 +113,20 @@ pub struct SqliteConfig {
     /// unsafe-load-extensions = ["uuid", "vsv"]
     /// ```
     pub unsafe_load_extensions: Vec<SqliteExtension>,
+}
+
+/// An entry in `drivers.sqlite.attach`.
+#[derive(Debug)]
+#[cfg_attr(
+    feature = "sqlx-toml",
+    derive(serde::Deserialize),
+    serde(rename_all = "kebab-case", deny_unknown_fields)
+)]
+pub struct SqliteAttach {
+    /// Environment variable containing the SQLite database URL.
+    pub url_var: String,
+    /// Schema name for this database on the query macro's connection.
+    pub schema: String,
 }
 
 /// Extension for the SQLite database driver.

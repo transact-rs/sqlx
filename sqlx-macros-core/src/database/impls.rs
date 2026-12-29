@@ -35,7 +35,21 @@ macro_rules! impl_describe_blocking {
             database_url: &str,
             driver_config: &sqlx_core::config::drivers::Config,
         ) -> sqlx_core::Result<sqlx_core::describe::Describe<Self>> {
-            $describe(query, database_url, driver_config)
+            $describe(
+                query,
+                database_url,
+                driver_config,
+                &sqlx_core::HashMap::new(),
+            )
+        }
+
+        fn describe_blocking_with_urls(
+            query: &str,
+            database_url: &str,
+            driver_config: &sqlx_core::config::drivers::Config,
+            attachment_urls: &sqlx_core::HashMap<String, String>,
+        ) -> sqlx_core::Result<sqlx_core::describe::Describe<Self>> {
+            $describe(query, database_url, driver_config, attachment_urls)
         }
     };
 }

@@ -16,6 +16,7 @@ pub struct Metadata {
 
 #[cfg_attr(test, derive(Debug))]
 pub struct MacrosEnv {
+    pub attachment_urls: HashMap<String, String>,
     pub database_url: Option<String>,
     pub offline_dir: Option<PathBuf>,
     pub offline: Option<bool>,
@@ -107,7 +108,15 @@ fn load_env(
     config: &Config,
     builder: &mut MtimeCacheBuilder,
 ) -> crate::Result<Arc<MacrosEnv>> {
+    let mut attachment_urls = HashMap::new();
+    for db in &config.drivers.sqlite.attach {
+        if let Some(url) = crate::env_opt(&db.url_var)? {
+            attachment_urls.insert(db.url_var.clone(), url);
+        }
+    }
+
     let from_env = MacrosEnv {
+        attachment_urls,
         database_url: crate::env_opt(config.common.database_url_var())?,
         offline_dir: crate::env_opt("SQLX_OFFLINE_DIR")?.map(PathBuf::from),
         offline: crate::env_opt("SQLX_OFFLINE")?.map(|val| is_truthy_bool(&val)),
@@ -124,6 +133,7 @@ fn load_env_from_sources(
     from_env: MacrosEnv,
 ) -> crate::Result<Arc<MacrosEnv>> {
     let mut from_dotenv = MacrosEnv {
+        attachment_urls: HashMap::new(),
         database_url: None,
         offline_dir: None,
         offline: None,
@@ -171,7 +181,9 @@ fn load_env_from_sources(
         read_dotenv(&path, dotenv, config, &from_env, &mut from_dotenv)?;
     }
 
+    from_dotenv.attachment_urls.extend(from_env.attachment_urls);
     Ok(Arc::new(MacrosEnv {
+        attachment_urls: from_dotenv.attachment_urls,
         // Make set variables take precedent
         database_url: from_env.database_url.or(from_dotenv.database_url),
         offline_dir: from_env.offline_dir.or(from_dotenv.offline_dir),
@@ -204,6 +216,18 @@ fn read_dotenv(
             }
         };
         read_any_pair = true;
+
+        if config
+            .drivers
+            .sqlite
+            .attach
+            .iter()
+            .any(|db| db.url_var == name)
+        {
+            from_dotenv
+                .attachment_urls
+                .insert(name.clone(), val.clone());
+        }
 
         match &*name {
             "SQLX_OFFLINE_DIR" => from_dotenv.offline_dir = Some(val.into()),
@@ -291,10 +315,44 @@ mod tests {
 
     fn empty_env() -> MacrosEnv {
         MacrosEnv {
+            attachment_urls: Default::default(),
             database_url: None,
             offline_dir: None,
             offline: None,
         }
+    }
+
+    #[test]
+    fn attachment_urls_prefer_environment_over_dotenv() {
+        let dir = TestDir::new();
+        fs::write(
+            dir.path().join(".env"),
+            "A=sqlite:a.db\nB=sqlite:b.db\nOTHER=ignored\n",
+        )
+        .unwrap();
+        let mut config = Config::default();
+        for name in ["A", "B"] {
+            config
+                .drivers
+                .sqlite
+                .attach
+                .push(sqlx_core::config::drivers::SqliteAttach {
+                    schema: name.into(),
+                    url_var: name.into(),
+                });
+        }
+        let mut from_env = empty_env();
+        from_env
+            .attachment_urls
+            .insert("B".into(), "sqlite:override.db".into());
+        let env = MtimeCache::new()
+            .get_or_try_init(|builder| {
+                load_env_from_sources(dir.path(), dir.path(), &config, builder, from_env)
+            })
+            .unwrap();
+        assert_eq!(env.attachment_urls.len(), 2);
+        assert_eq!(env.attachment_urls["A"], "sqlite:a.db");
+        assert_eq!(env.attachment_urls["B"], "sqlite:override.db");
     }
 
     #[test]
@@ -433,8 +491,8 @@ mod tests {
             workspace.path(),
             MacrosEnv {
                 database_url: Some("postgres://from-environment".into()),
-                offline_dir: None,
                 offline: Some(false),
+                ..empty_env()
             },
         )
         .unwrap();

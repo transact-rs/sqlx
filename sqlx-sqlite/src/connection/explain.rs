@@ -373,25 +373,37 @@ fn opcode_to_type(op: &str) -> DataType {
 fn root_block_columns(
     conn: &mut ConnectionState,
 ) -> Result<HashMap<(i64, i64), IntMap<ColumnType>>, Error> {
+    // The third operand of OpenRead/OpenWrite identifies a database, not
+    // necessarily main or temp. Table names and root pages can repeat across
+    // schemas. Quote both the identifier and the string literal in SQLite.
+    let schemas = execute::iter(
+        conn,
+        r#"SELECT printf('SELECT %d AS dbnum, %Q AS dbname, * FROM "%w".sqlite_schema',
+                         seq, name, name) FROM pragma_database_list"#,
+        None,
+        false,
+    )?
+    .filter_map(|res| res.map(|either| either.right()).transpose())
+    .map(|row| <(String,)>::from_row(&row?).map(|(sql,)| sql))
+    .collect::<Result<Vec<_>, Error>>()?;
+
     let table_block_columns: Vec<(i64, i64, i64, String, bool)> = execute::iter(
         conn,
-        "SELECT s.dbnum, s.rootpage, col.cid as colnum, col.type, col.\"notnull\"
-         FROM (
-             select 1 dbnum, tss.* from temp.sqlite_schema tss
-             UNION ALL select 0 dbnum, mss.* from main.sqlite_schema mss
-             ) s
-         JOIN pragma_table_info(s.name) AS col
-         WHERE s.type = 'table'
-         UNION ALL
-         SELECT s.dbnum, s.rootpage, idx.seqno as colnum, col.type, col.\"notnull\"
-         FROM (
-             select 1 dbnum, tss.* from temp.sqlite_schema tss
-             UNION ALL select 0 dbnum, mss.* from main.sqlite_schema mss
-             ) s
-         JOIN pragma_index_info(s.name) AS idx
-         LEFT JOIN pragma_table_info(s.tbl_name) as col
-           ON col.cid = idx.cid
-           WHERE s.type = 'index'",
+        AssertSqlSafe(format!(
+            r#"WITH schemas AS ({})
+               SELECT s.dbnum, s.rootpage, col.cid, col.type, col."notnull"
+               FROM schemas s
+               JOIN pragma_table_info(s.name, s.dbname) AS col
+               WHERE s.type = 'table'
+               UNION ALL
+               SELECT s.dbnum, s.rootpage, idx.seqno, col.type, col."notnull"
+               FROM schemas s
+               JOIN pragma_index_info(s.name, s.dbname) AS idx
+               LEFT JOIN pragma_table_info(s.tbl_name, s.dbname) AS col
+                 ON col.cid = idx.cid
+               WHERE s.type = 'index'"#,
+            schemas.join(" UNION ALL ")
+        )),
         None,
         false,
     )?
@@ -1105,23 +1117,12 @@ pub(super) fn explain(
 
                 OP_OPEN_READ | OP_OPEN_WRITE => {
                     //Create a new pointer which is referenced by p1, take column metadata from db schema if found
-                    let table_info = if p3 == 0 || p3 == 1 {
-                        if let Some(columns) = root_block_cols.get(&(p3, p2)) {
-                            TableDataType {
-                                cols: columns.clone(),
-                                is_empty: None,
-                            }
-                        } else {
-                            TableDataType {
-                                cols: IntMap::new(),
-                                is_empty: None,
-                            }
-                        }
-                    } else {
-                        TableDataType {
-                            cols: IntMap::new(),
-                            is_empty: None,
-                        }
+                    let table_info = TableDataType {
+                        cols: root_block_cols
+                            .get(&(p3, p2))
+                            .cloned()
+                            .unwrap_or_else(IntMap::new),
+                        is_empty: None,
                     };
 
                     state.mem.t.insert(state.mem.program_i as i64, table_info);

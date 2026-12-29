@@ -18,6 +18,9 @@ fn assert_common_config(config: &config::common::Config) {
 }
 
 fn assert_drivers_config(config: &config::drivers::Config) {
+    assert_eq!(config.sqlite.attach.len(), 1);
+    assert_eq!(config.sqlite.attach[0].schema, "accounts");
+    assert_eq!(config.sqlite.attach[0].url_var, "ACCOUNTS_DATABASE_URL");
     assert_eq!(
         config.sqlite.unsafe_load_extensions,
         vec![
