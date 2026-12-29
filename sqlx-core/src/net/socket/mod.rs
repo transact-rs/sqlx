@@ -73,11 +73,25 @@ where
         let this = &mut *self;
 
         while this.buf.has_remaining_mut() {
+            // `try_read()` does not take part in Tokio's cooperative scheduling, so a
+            // socket that is always ready would keep this loop from ever yielding.
+            #[cfg(feature = "_rt-tokio")]
+            let coop = match tokio::task::coop::poll_proceed(cx) {
+                Poll::Ready(coop) => coop,
+                Poll::Pending => return Poll::Pending,
+            };
+
             match this.socket.try_read(&mut *this.buf) {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     ready!(this.socket.poll_read_ready(cx))?;
                 }
-                ready => return Poll::Ready(ready),
+                ready => {
+                    #[cfg(feature = "_rt-tokio")]
+                    if ready.as_ref().is_ok_and(|&n| n > 0) {
+                        coop.made_progress();
+                    }
+                    return Poll::Ready(ready);
+                }
             }
         }
 
@@ -100,11 +114,24 @@ where
         let this = &mut *self;
 
         while !this.buf.is_empty() {
+            // See `Read::poll()`.
+            #[cfg(feature = "_rt-tokio")]
+            let coop = match tokio::task::coop::poll_proceed(cx) {
+                Poll::Ready(coop) => coop,
+                Poll::Pending => return Poll::Pending,
+            };
+
             match this.socket.try_write(this.buf) {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     ready!(this.socket.poll_write_ready(cx))?;
                 }
-                ready => return Poll::Ready(ready),
+                ready => {
+                    #[cfg(feature = "_rt-tokio")]
+                    if ready.as_ref().is_ok_and(|&n| n > 0) {
+                        coop.made_progress();
+                    }
+                    return Poll::Ready(ready);
+                }
             }
         }
 
@@ -297,5 +324,106 @@ pub async fn connect_uds<P: AsRef<Path>, Ws: WithSocket>(
             "Unix domain sockets are not supported on this platform",
         )
         .into())
+    }
+}
+
+#[cfg(all(test, feature = "_rt-tokio"))]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// A socket whose reads and writes always succeed at once, until it runs out of steps.
+    struct AlwaysReady {
+        remaining: usize,
+    }
+
+    impl Socket for AlwaysReady {
+        fn try_read(&mut self, _buf: &mut dyn ReadBuf) -> io::Result<usize> {
+            if self.remaining == 0 {
+                return Ok(0);
+            }
+            self.remaining -= 1;
+            Ok(1)
+        }
+
+        fn try_write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.remaining == 0 {
+                return Ok(0);
+            }
+            self.remaining -= 1;
+            Ok(buf.len().min(1))
+        }
+
+        fn poll_read_ready(&mut self, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_write_ready(&mut self, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(&mut self, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn read_loop_on_ready_socket_yields_to_runtime() {
+        let result = runtime().block_on(async {
+            let mut socket = AlwaysReady {
+                remaining: 1_000_000,
+            };
+            let mut buf = [0u8; 1];
+
+            tokio::time::timeout(Duration::from_millis(50), async {
+                loop {
+                    let mut slice: &mut [u8] = &mut buf[..];
+                    match socket.read(&mut slice).await {
+                        Ok(0) => break,
+                        Ok(_) => {}
+                        Err(e) => panic!("read failed: {e}"),
+                    }
+                }
+            })
+            .await
+        });
+
+        assert!(
+            result.is_err(),
+            "a read loop on a socket that is always ready must yield so that timers can fire"
+        );
+    }
+
+    #[test]
+    fn write_loop_on_ready_socket_yields_to_runtime() {
+        let result = runtime().block_on(async {
+            let mut socket = AlwaysReady {
+                remaining: 1_000_000,
+            };
+            let byte = [0u8; 1];
+
+            tokio::time::timeout(Duration::from_millis(50), async {
+                loop {
+                    match socket.write(&byte).await {
+                        Ok(0) => break,
+                        Ok(_) => {}
+                        Err(e) => panic!("write failed: {e}"),
+                    }
+                }
+            })
+            .await
+        });
+
+        assert!(
+            result.is_err(),
+            "a write loop on a socket that is always ready must yield so that timers can fire"
+        );
     }
 }

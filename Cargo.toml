@@ -254,7 +254,7 @@ version = "2.0"
 default-features = false
 
 [workspace.dependencies.tokio]
-version = "1.25.0"
+version = "1.47.0"
 features = ["time", "net", "sync", "fs", "io-util", "rt"]
 default-features = false
 
