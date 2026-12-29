@@ -1,8 +1,11 @@
+use sqlx_core::bytes::Bytes;
 use sqlx_core::database::Database;
 use sqlx_core::sql_str::SqlStr;
 
-use crate::error::Error;
+use crate::error::{Error, PgDatabaseError};
 use crate::executor::Executor;
+use crate::io::ProtocolDecode;
+use crate::message::Notice;
 
 use crate::{PgConnection, Postgres};
 
@@ -45,14 +48,56 @@ impl TransactionManager for PgTransactionManager {
     }
 
     async fn commit(conn: &mut PgConnection) -> Result<(), Error> {
-        if conn.inner.transaction_depth > 0 {
-            conn.execute(commit_ansi_transaction_sql(conn.inner.transaction_depth))
-                .await?;
-
-            conn.inner.transaction_depth -= 1;
+        let depth = conn.inner.transaction_depth;
+        if depth == 0 {
+            return Ok(());
         }
 
-        Ok(())
+        if depth == 1 {
+            // The server answers `COMMIT` with a `CommandComplete` whose tag is
+            // `COMMIT` when the transaction commits and `ROLLBACK` when it rolls
+            // the transaction back instead (the block was already aborted), and
+            // it may still raise a database error *after* the commit completed
+            // (e.g. a pending cancel, or the `log_min_duration_statement`
+            // check). `execute` only reports the error, so the tag decides the
+            // outcome:
+            // - `COMMIT` tag plus a trailing database error: the transaction
+            //   committed; report success.
+            // - `ROLLBACK` tag: the transaction was rolled back; report an error.
+            // - any other outcome: report `execute`'s result as-is.
+            // A nested commit issues `RELEASE SAVEPOINT` (tag `RELEASE`), so
+            // this only applies to a top-level `COMMIT`.
+            conn.inner.last_command_tag = None;
+
+            match conn.execute(commit_ansi_transaction_sql(depth)).await {
+                Ok(_) => {
+                    conn.inner.transaction_depth -= 1;
+
+                    if conn.inner.last_command_tag.as_deref() == Some(b"ROLLBACK".as_slice()) {
+                        return Err(aborted_transaction_error());
+                    }
+
+                    Ok(())
+                }
+                Err(e) => {
+                    if matches!(e, Error::Database(_))
+                        && conn.inner.last_command_tag.as_deref() == Some(b"COMMIT".as_slice())
+                    {
+                        // The commit completed before the error arrived.
+                        conn.inner.transaction_depth -= 1;
+                        Ok(())
+                    } else {
+                        Err(e)
+                    }
+                }
+            }
+        } else {
+            conn.execute(commit_ansi_transaction_sql(depth)).await?;
+
+            conn.inner.transaction_depth -= 1;
+
+            Ok(())
+        }
     }
 
     async fn rollback(conn: &mut PgConnection) -> Result<(), Error> {
@@ -105,4 +150,22 @@ impl<'c> Rollback<'c> {
     fn defuse(mut self) {
         self.defuse = true;
     }
+}
+
+/// The error to report when the server answers `COMMIT` with a
+/// `CommandComplete("ROLLBACK")` tag: the transaction block was already aborted,
+/// so the server rolls the transaction back without sending an error of its own.
+///
+/// This is the standard error PostgreSQL itself returns for any other command
+/// run in an aborted block (`25P02`, `in_failed_sql_transaction`), so callers
+/// can match on it the same way.
+fn aborted_transaction_error() -> Error {
+    // `Notice::decode` expects the wire format of an `ErrorResponse` body:
+    // a sequence of `[field][string]\0` pairs terminated by an extra `\0`.
+    let notice = Notice::decode(Bytes::from_static(
+        b"VERROR\0C25P02\0Mcurrent transaction is aborted, commands ignored until end of transaction block\0\0",
+    ))
+    .expect("BUG: hardcoded error response is not valid");
+
+    Error::Database(Box::new(PgDatabaseError(notice)))
 }
