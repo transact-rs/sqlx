@@ -395,6 +395,16 @@ mod chrono {
         "TIMETZ '05:10:20+02'" == PgTimeTz { time: NaiveTime::from_hms_opt(5, 10, 20).unwrap(), offset: FixedOffset::east_opt(60 * 60 * 2 ).unwrap() }
     ));
 
+    test_type!(chrono_tsrange<PgRange<NaiveDateTime>>(Postgres,
+        "'[2019-01-02 05:10:20,2019-01-03 05:10:20)'::tsrange" == PgRange::from(
+            NaiveDate::from_ymd_opt(2019, 1, 2).unwrap().and_hms_opt(5, 10, 20).unwrap()
+                ..NaiveDate::from_ymd_opt(2019, 1, 3).unwrap().and_hms_opt(5, 10, 20).unwrap()
+        ),
+        "'[2019-01-02 05:10:20,)'::tsrange" == PgRange::from(
+            NaiveDate::from_ymd_opt(2019, 1, 2).unwrap().and_hms_opt(5, 10, 20).unwrap()..
+        ),
+    ));
+
     #[sqlx_macros::test]
     async fn chrono_out_of_range() -> anyhow::Result<()> {
         let mut conn = new::<Postgres>().await?;
