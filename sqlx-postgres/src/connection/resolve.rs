@@ -254,6 +254,8 @@ impl PgConnection {
             return Ok(ControlFlow::Continue(()));
         }
 
+        let mut multirange_of = None;
+
         let custom_type_kind = match (ty.typtype, ty.typcategory) {
             (TypType::Domain, _) => {
                 let typbasetype = ty.typbasetype.ok_or_else(|| {
@@ -301,6 +303,22 @@ impl PgConnection {
                 PgTypeKind::Range(sub_type)
             }
 
+            (TypType::Multirange, _) => {
+                let rngtypid = ty.rngtypid.ok_or_else(|| {
+                    err_protocol!(
+                        "type category is listed as multirange, but no range type was found: {ty:?}"
+                    )
+                })?;
+
+                let Some(range_type) = self.try_oid_to_type(rngtypid) else {
+                    return Ok(ControlFlow::Break(rngtypid));
+                };
+
+                multirange_of = Some(range_type);
+
+                PgTypeKind::Simple
+            }
+
             (TypType::Enum, _) => PgTypeKind::Enum(ty.enum_labels.iter().cloned().collect()),
 
             (TypType::Composite, _) => {
@@ -344,6 +362,7 @@ impl PgConnection {
         self.inner.cache_type_info.entry(ty.oid).or_insert_with(|| {
             PgTypeInfo(PgType::Custom(Arc::new(PgCustomType {
                 kind: custom_type_kind,
+                multirange_of,
                 name: typname.clone(),
                 oid: ty.oid,
             })))
@@ -379,6 +398,7 @@ impl TypeResolver {
                      NULLIF(typelem, 0::oid) typelem,\n\
                      NULLIF(typbasetype, 0::oid) typbasetype,\n\
                      rngsubtype,\n\
+                     rngtypid,\n\
                      COALESCE(\
                         (SELECT array_agg(enumlabel) FROM (SELECT *\n\
                         FROM pg_catalog.pg_enum\n\
@@ -407,6 +427,13 @@ impl TypeResolver {
         let mut missing_dependencies = HashMap::<Oid, Vec<TypeResolverRow>>::new();
         let mut ran_query = false;
 
+        let range_join = if conn.server_version_num().is_some_and(|v| v >= 140_000) {
+            "pg_type.oid IN (pg_range.rngtypid, pg_range.rngmultitypid)"
+        } else {
+            // Postgres 13 does not have `rngmultitypid`
+            "pg_type.oid = pg_range.rngtypid"
+        };
+
         // Iteratively resolve types until all are resolved, or we hit a dead-end.
         // We statically cap the number of iterations in case we somehow encounter a circular type
         // dependency, which I *assume* Postgres should forbid.
@@ -424,8 +451,9 @@ impl TypeResolver {
                 ") lookup_inner(original_name, lookup_oid)\n\
                  ORDER BY lookup_oid) type_lookup\n\
                  INNER JOIN pg_catalog.pg_type ON type_lookup.lookup_oid = pg_type.oid\n\
-                 LEFT JOIN pg_catalog.pg_range ON pg_type.oid = pg_range.rngtypid",
+                 LEFT JOIN pg_catalog.pg_range ON ",
             );
+            query.push_str(range_join);
 
             tracing::trace!(query, "fill_cache");
 
@@ -509,6 +537,7 @@ struct TypeResolverRow {
     typelem: Option<Oid>,
     typbasetype: Option<Oid>,
     rngsubtype: Option<Oid>,
+    rngtypid: Option<Oid>,
     enum_labels: Vec<String>,
     record_attributes: Vec<(String, Oid)>,
 }
@@ -526,6 +555,7 @@ impl<'r> FromRow<'r, PgRow> for TypeResolverRow {
             typelem: row.try_get("typelem")?,
             typbasetype: row.try_get("typbasetype")?,
             rngsubtype: row.try_get("rngsubtype")?,
+            rngtypid: row.try_get("rngtypid")?,
             enum_labels: row.try_get("enum_labels")?,
             record_attributes: row.try_get("record_attributes")?,
         })
@@ -611,7 +641,7 @@ impl<'r> FromRow<'r, PgRow> for ColumnResolverRow {
 
 /// Describes the type of the `pg_type.typtype` column
 ///
-/// See <https://www.postgresql.org/docs/13/catalog-pg-type.html>
+/// See <https://www.postgresql.org/docs/current/catalog-pg-type.html>
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 enum TypType {
     Base,
@@ -620,6 +650,7 @@ enum TypType {
     Enum,
     Pseudo,
     Range,
+    Multirange,
 }
 
 impl TryFrom<i8> for TypType {
@@ -635,6 +666,7 @@ impl TryFrom<i8> for TypType {
             b'e' => Self::Enum,
             b'p' => Self::Pseudo,
             b'r' => Self::Range,
+            b'm' => Self::Multirange,
             _ => return Err(format!("unknown type code {t}")),
         };
         Ok(t)

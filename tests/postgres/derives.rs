@@ -1,4 +1,6 @@
 use futures_util::TryStreamExt;
+#[cfg(not(postgres = "13"))]
+use sqlx::postgres::types::PgMultirange;
 use sqlx::postgres::types::PgRange;
 use sqlx::{Connection, Executor, FromRow, Postgres};
 use sqlx_core::sql_str::AssertSqlSafe;
@@ -145,6 +147,12 @@ struct InventoryItem {
 #[sqlx(type_name = "float_range")]
 struct FloatRange(PgRange<f64>);
 
+// Postgres 14+ creates this along with `float_range`
+#[cfg(not(postgres = "13"))]
+#[derive(sqlx::Type, Debug, PartialEq)]
+#[sqlx(type_name = "float_multirange")]
+struct FloatMultirange(PgMultirange<f64>);
+
 // Manual `PgHasArrayType` impl
 #[derive(sqlx::Type)]
 #[sqlx(no_pg_array)]
@@ -196,6 +204,19 @@ test_type!(strong_enum_array<Vec<Strong>>(Postgres,
 
 test_type!(floatrange<FloatRange>(Postgres,
     "'[1.234, 5.678]'::float_range" == FloatRange(PgRange::from((Bound::Included(1.234), Bound::Included(5.678)))),
+));
+
+#[cfg(not(postgres = "13"))]
+test_type!(floatmultirange<FloatMultirange>(Postgres,
+    "'{}'::float_multirange" == FloatMultirange(PgMultirange(vec![])),
+    "'{[1.5, 2.5), [5, 8)}'::float_multirange"
+        == FloatMultirange(PgMultirange(vec![PgRange::from(1.5..2.5), PgRange::from(5.0..8.0)])),
+));
+
+#[cfg(not(postgres = "13"))]
+test_type!(floatmultirange_vec<Vec<FloatMultirange>>(Postgres,
+    "array['{[1.5, 2.5)}']::float_multirange[]"
+        == vec![FloatMultirange(PgMultirange(vec![PgRange::from(1.5..2.5)]))],
 ));
 
 #[sqlx_macros::test]

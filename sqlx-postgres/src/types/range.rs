@@ -393,14 +393,15 @@ where
 
                 let mut element = String::new();
                 let mut done = false;
-                let mut quoted = false;
                 let mut in_quotes = false;
                 let mut in_escape = false;
-                let mut prev_ch = '\0';
                 let mut count = 0;
 
                 while !done {
                     element.clear();
+
+                    let mut quoted = false;
+                    let mut prev_ch = '\0';
 
                     loop {
                         match chars.next() {
