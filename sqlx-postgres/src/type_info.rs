@@ -142,6 +142,18 @@ pub enum PgType {
     DateRangeArray,
     Int8Range,
     Int8RangeArray,
+    Int4Multirange,
+    Int4MultirangeArray,
+    NumMultirange,
+    NumMultirangeArray,
+    TsMultirange,
+    TsMultirangeArray,
+    TstzMultirange,
+    TstzMultirangeArray,
+    DateMultirange,
+    DateMultirangeArray,
+    Int8Multirange,
+    Int8MultirangeArray,
     Jsonpath,
     JsonpathArray,
     Money,
@@ -171,6 +183,10 @@ pub struct PgCustomType {
     pub(crate) oid: Oid,
     pub(crate) name: UStr,
     pub(crate) kind: PgTypeKind,
+    // The range type, if this is a multirange. `kind` is `Simple` for multiranges
+    // because adding a variant to `PgTypeKind` would be a breaking change.
+    #[cfg_attr(feature = "offline", serde(skip_serializing_if = "Option::is_none"))]
+    pub(crate) multirange_of: Option<PgTypeInfo>,
 }
 
 #[derive(Debug, Clone)]
@@ -199,6 +215,8 @@ impl PgTypeInfo {
     }
 
     /// Returns the _kind_ (simple, array, enum, etc.) for this type.
+    ///
+    /// Multirange types are currently returned as [`PgTypeKind::Simple`].
     pub fn kind(&self) -> &PgTypeKind {
         self.0.kind()
     }
@@ -447,6 +465,18 @@ impl PgType {
             3927 => PgType::Int8RangeArray,
             4072 => PgType::Jsonpath,
             4073 => PgType::JsonpathArray,
+            4451 => PgType::Int4Multirange,
+            4532 => PgType::NumMultirange,
+            4533 => PgType::TsMultirange,
+            4534 => PgType::TstzMultirange,
+            4535 => PgType::DateMultirange,
+            4536 => PgType::Int8Multirange,
+            6150 => PgType::Int4MultirangeArray,
+            6151 => PgType::NumMultirangeArray,
+            6152 => PgType::TsMultirangeArray,
+            6153 => PgType::TstzMultirangeArray,
+            6155 => PgType::DateMultirangeArray,
+            6157 => PgType::Int8MultirangeArray,
 
             _ => {
                 return None;
@@ -553,6 +583,18 @@ impl PgType {
             PgType::DateRangeArray => Oid(3913),
             PgType::Int8Range => Oid(3926),
             PgType::Int8RangeArray => Oid(3927),
+            PgType::Int4Multirange => Oid(4451),
+            PgType::Int4MultirangeArray => Oid(6150),
+            PgType::NumMultirange => Oid(4532),
+            PgType::NumMultirangeArray => Oid(6151),
+            PgType::TsMultirange => Oid(4533),
+            PgType::TsMultirangeArray => Oid(6152),
+            PgType::TstzMultirange => Oid(4534),
+            PgType::TstzMultirangeArray => Oid(6153),
+            PgType::DateMultirange => Oid(4535),
+            PgType::DateMultirangeArray => Oid(6155),
+            PgType::Int8Multirange => Oid(4536),
+            PgType::Int8MultirangeArray => Oid(6157),
             PgType::Jsonpath => Oid(4072),
             PgType::JsonpathArray => Oid(4073),
 
@@ -657,6 +699,18 @@ impl PgType {
             PgType::DateRangeArray => "DATERANGE[]",
             PgType::Int8Range => "INT8RANGE",
             PgType::Int8RangeArray => "INT8RANGE[]",
+            PgType::Int4Multirange => "INT4MULTIRANGE",
+            PgType::Int4MultirangeArray => "INT4MULTIRANGE[]",
+            PgType::NumMultirange => "NUMMULTIRANGE",
+            PgType::NumMultirangeArray => "NUMMULTIRANGE[]",
+            PgType::TsMultirange => "TSMULTIRANGE",
+            PgType::TsMultirangeArray => "TSMULTIRANGE[]",
+            PgType::TstzMultirange => "TSTZMULTIRANGE",
+            PgType::TstzMultirangeArray => "TSTZMULTIRANGE[]",
+            PgType::DateMultirange => "DATEMULTIRANGE",
+            PgType::DateMultirangeArray => "DATEMULTIRANGE[]",
+            PgType::Int8Multirange => "INT8MULTIRANGE",
+            PgType::Int8MultirangeArray => "INT8MULTIRANGE[]",
             PgType::Jsonpath => "JSONPATH",
             PgType::JsonpathArray => "JSONPATH[]",
             PgType::Money => "MONEY",
@@ -758,6 +812,18 @@ impl PgType {
             PgType::DateRangeArray => "_daterange",
             PgType::Int8Range => "int8range",
             PgType::Int8RangeArray => "_int8range",
+            PgType::Int4Multirange => "int4multirange",
+            PgType::Int4MultirangeArray => "_int4multirange",
+            PgType::NumMultirange => "nummultirange",
+            PgType::NumMultirangeArray => "_nummultirange",
+            PgType::TsMultirange => "tsmultirange",
+            PgType::TsMultirangeArray => "_tsmultirange",
+            PgType::TstzMultirange => "tstzmultirange",
+            PgType::TstzMultirangeArray => "_tstzmultirange",
+            PgType::DateMultirange => "datemultirange",
+            PgType::DateMultirangeArray => "_datemultirange",
+            PgType::Int8Multirange => "int8multirange",
+            PgType::Int8MultirangeArray => "_int8multirange",
             PgType::Jsonpath => "jsonpath",
             PgType::JsonpathArray => "_jsonpath",
             PgType::Money => "money",
@@ -859,6 +925,18 @@ impl PgType {
             PgType::DateRangeArray => &PgTypeKind::Array(PgTypeInfo(PgType::DateRange)),
             PgType::Int8Range => &PgTypeKind::Range(PgTypeInfo::INT8),
             PgType::Int8RangeArray => &PgTypeKind::Array(PgTypeInfo(PgType::Int8Range)),
+            PgType::Int4Multirange => &PgTypeKind::Simple,
+            PgType::Int4MultirangeArray => &PgTypeKind::Array(PgTypeInfo(PgType::Int4Multirange)),
+            PgType::NumMultirange => &PgTypeKind::Simple,
+            PgType::NumMultirangeArray => &PgTypeKind::Array(PgTypeInfo(PgType::NumMultirange)),
+            PgType::TsMultirange => &PgTypeKind::Simple,
+            PgType::TsMultirangeArray => &PgTypeKind::Array(PgTypeInfo(PgType::TsMultirange)),
+            PgType::TstzMultirange => &PgTypeKind::Simple,
+            PgType::TstzMultirangeArray => &PgTypeKind::Array(PgTypeInfo(PgType::TstzMultirange)),
+            PgType::DateMultirange => &PgTypeKind::Simple,
+            PgType::DateMultirangeArray => &PgTypeKind::Array(PgTypeInfo(PgType::DateMultirange)),
+            PgType::Int8Multirange => &PgTypeKind::Simple,
+            PgType::Int8MultirangeArray => &PgTypeKind::Array(PgTypeInfo(PgType::Int8Multirange)),
             PgType::Jsonpath => &PgTypeKind::Simple,
             PgType::JsonpathArray => &PgTypeKind::Array(PgTypeInfo(PgType::Jsonpath)),
             PgType::Money => &PgTypeKind::Simple,
@@ -975,6 +1053,18 @@ impl PgType {
             PgType::DateRangeArray => Some(Cow::Owned(PgTypeInfo(PgType::DateRange))),
             PgType::Int8Range => None,
             PgType::Int8RangeArray => Some(Cow::Owned(PgTypeInfo(PgType::Int8Range))),
+            PgType::Int4Multirange => None,
+            PgType::Int4MultirangeArray => Some(Cow::Owned(PgTypeInfo(PgType::Int4Multirange))),
+            PgType::NumMultirange => None,
+            PgType::NumMultirangeArray => Some(Cow::Owned(PgTypeInfo(PgType::NumMultirange))),
+            PgType::TsMultirange => None,
+            PgType::TsMultirangeArray => Some(Cow::Owned(PgTypeInfo(PgType::TsMultirange))),
+            PgType::TstzMultirange => None,
+            PgType::TstzMultirangeArray => Some(Cow::Owned(PgTypeInfo(PgType::TstzMultirange))),
+            PgType::DateMultirange => None,
+            PgType::DateMultirangeArray => Some(Cow::Owned(PgTypeInfo(PgType::DateMultirange))),
+            PgType::Int8Multirange => None,
+            PgType::Int8MultirangeArray => Some(Cow::Owned(PgTypeInfo(PgType::Int8Multirange))),
             PgType::Jsonpath => None,
             PgType::JsonpathArray => Some(Cow::Owned(PgTypeInfo(PgType::Jsonpath))),
             // There is no `UnknownArray`
@@ -1000,6 +1090,23 @@ impl PgType {
             PgType::DeclareArrayOf(array) => Some(Cow::Owned(PgTypeInfo(PgType::DeclareWithName(
                 array.elem_name.clone(),
             )))),
+        }
+    }
+
+    /// If `self` is a multirange type, return the type info for its ranges.
+    pub(crate) fn try_multirange_element(&self) -> Option<&PgTypeInfo> {
+        match self {
+            PgType::Int4Multirange => Some(&PgTypeInfo::INT4_RANGE),
+            PgType::NumMultirange => Some(&PgTypeInfo::NUM_RANGE),
+            PgType::TsMultirange => Some(&PgTypeInfo::TS_RANGE),
+            PgType::TstzMultirange => Some(&PgTypeInfo::TSTZ_RANGE),
+            PgType::DateMultirange => Some(&PgTypeInfo::DATE_RANGE),
+            PgType::Int8Multirange => Some(&PgTypeInfo::INT8_RANGE),
+            PgType::Custom(ty) => match &ty.kind {
+                PgTypeKind::Domain(base) => base.try_multirange_element(),
+                _ => ty.multirange_of.as_ref(),
+            },
+            _ => None,
         }
     }
 
@@ -1284,6 +1391,25 @@ impl PgTypeInfo {
 
     pub(crate) const INT8_RANGE: Self = Self(PgType::Int8Range);
     pub(crate) const INT8_RANGE_ARRAY: Self = Self(PgType::Int8RangeArray);
+
+    // multirange types, added in Postgres 14
+    pub(crate) const INT4_MULTIRANGE: Self = Self(PgType::Int4Multirange);
+    pub(crate) const INT4_MULTIRANGE_ARRAY: Self = Self(PgType::Int4MultirangeArray);
+
+    pub(crate) const NUM_MULTIRANGE: Self = Self(PgType::NumMultirange);
+    pub(crate) const NUM_MULTIRANGE_ARRAY: Self = Self(PgType::NumMultirangeArray);
+
+    pub(crate) const TS_MULTIRANGE: Self = Self(PgType::TsMultirange);
+    pub(crate) const TS_MULTIRANGE_ARRAY: Self = Self(PgType::TsMultirangeArray);
+
+    pub(crate) const TSTZ_MULTIRANGE: Self = Self(PgType::TstzMultirange);
+    pub(crate) const TSTZ_MULTIRANGE_ARRAY: Self = Self(PgType::TstzMultirangeArray);
+
+    pub(crate) const DATE_MULTIRANGE: Self = Self(PgType::DateMultirange);
+    pub(crate) const DATE_MULTIRANGE_ARRAY: Self = Self(PgType::DateMultirangeArray);
+
+    pub(crate) const INT8_MULTIRANGE: Self = Self(PgType::Int8Multirange);
+    pub(crate) const INT8_MULTIRANGE_ARRAY: Self = Self(PgType::Int8MultirangeArray);
 
     //
     // pseudo types

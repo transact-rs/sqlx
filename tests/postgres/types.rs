@@ -7,6 +7,8 @@ use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::Arc;
 
+#[cfg(not(postgres = "13"))]
+use sqlx::postgres::types::PgMultirange;
 use sqlx::postgres::types::{Oid, PgCiText, PgInterval, PgMoney, PgRange};
 use sqlx::postgres::Postgres;
 use sqlx_test::{new, test_decode_type, test_prepared_type, test_type};
@@ -405,6 +407,28 @@ mod chrono {
         ),
     ));
 
+    #[cfg(not(postgres = "13"))]
+    test_type!(chrono_datemultirange<PgMultirange<NaiveDate>>(Postgres,
+        "'{[2019-01-02,2019-01-05)}'::datemultirange" == PgMultirange(vec![PgRange::from(
+            NaiveDate::from_ymd_opt(2019, 1, 2).unwrap()..NaiveDate::from_ymd_opt(2019, 1, 5).unwrap()
+        )]),
+    ));
+
+    #[cfg(not(postgres = "13"))]
+    test_type!(chrono_tsmultirange<PgMultirange<NaiveDateTime>>(Postgres,
+        "'{[2019-01-02 05:10:20,2019-01-03 05:10:20)}'::tsmultirange" == PgMultirange(vec![PgRange::from(
+            NaiveDate::from_ymd_opt(2019, 1, 2).unwrap().and_hms_opt(5, 10, 20).unwrap()
+                ..NaiveDate::from_ymd_opt(2019, 1, 3).unwrap().and_hms_opt(5, 10, 20).unwrap()
+        )]),
+    ));
+
+    #[cfg(not(postgres = "13"))]
+    test_type!(chrono_tstzmultirange<PgMultirange<DateTime<Utc>>>(Postgres,
+        "'{[2019-01-02 05:10:20,)}'::tstzmultirange" == PgMultirange(vec![PgRange::from(
+            Utc.with_ymd_and_hms(2019, 1, 2, 5, 10, 20).unwrap()..
+        )]),
+    ));
+
     #[sqlx_macros::test]
     async fn chrono_out_of_range() -> anyhow::Result<()> {
         let mut conn = new::<Postgres>().await?;
@@ -464,6 +488,24 @@ mod time_tests {
         Postgres,
         "TIMESTAMP '2019-01-02 05:10:20'" == date!(2019 - 1 - 2).with_time(time!(5:10:20)),
         "TIMESTAMP '2019-01-02 05:10:20.1151'" == date!(2019 - 1 - 2).with_time(time!(5:10:20.115100))
+    ));
+
+    #[cfg(not(postgres = "13"))]
+    test_type!(time_datemultirange<PgMultirange<Date>>(Postgres,
+        "'{[2019-01-02,2019-01-05)}'::datemultirange"
+            == PgMultirange(vec![PgRange::from(date!(2019 - 1 - 2)..date!(2019 - 1 - 5))]),
+    ));
+
+    #[cfg(not(postgres = "13"))]
+    test_type!(time_tstzmultirange<PgMultirange<OffsetDateTime>>(Postgres,
+        "'{[2019-01-02 05:10:20.1151,2019-01-03 05:10:20.1151),[2019-01-04 05:10:20.1151,)}'::tstzmultirange"
+            == PgMultirange(vec![
+                PgRange::from(
+                    date!(2019 - 1 - 2).with_time(time!(5:10:20.115100)).assume_utc()
+                        ..date!(2019 - 1 - 3).with_time(time!(5:10:20.115100)).assume_utc()
+                ),
+                PgRange::from(date!(2019 - 1 - 4).with_time(time!(5:10:20.115100)).assume_utc()..),
+            ]),
     ));
 
     test_type!(time_timestamp<OffsetDateTime>(
@@ -755,6 +797,76 @@ test_type!(int4range<PgRange<i32>>(Postgres,
     "'[1,]'::int4range" == PgRange::from((INC1, UNB)),
     "'[1,2)'::int4range" == PgRange::from((INC1, EXC2)),
     "'[1,2]'::int4range" == PgRange::from((INC1, EXC3)),
+));
+
+// Multiranges were added in Postgres 14
+#[cfg(not(postgres = "13"))]
+test_type!(int4multirange<PgMultirange<i32>>(Postgres,
+    "'{}'::int4multirange" == PgMultirange::<i32>(vec![]),
+    "'{[1,3)}'::int4multirange" == PgMultirange(vec![PgRange::from(1..3)]),
+    "'{[5,8), [1,3)}'::int4multirange" == PgMultirange(vec![PgRange::from(1..3), PgRange::from(5..8)]),
+    "'{(,2), [5,)}'::int4multirange" == PgMultirange(vec![PgRange::from(..2), PgRange::from(5..)]),
+    "'{(,)}'::int4multirange" == PgMultirange(vec![PgRange::from((UNB, UNB))]),
+));
+
+#[cfg(not(postgres = "13"))]
+test_type!(int4multirange_null<Option<PgMultirange<i32>>>(Postgres,
+    "NULL::int4multirange" == None::<PgMultirange<i32>>,
+));
+
+#[cfg(not(postgres = "13"))]
+test_type!(int4multirange_vec<Vec<PgMultirange<i32>>>(Postgres,
+    "array['{}', '{[1,3),[5,8)}']::int4multirange[]" == vec![
+        PgMultirange(vec![]),
+        PgMultirange(vec![PgRange::from(1..3), PgRange::from(5..8)]),
+    ],
+));
+
+#[cfg(not(postgres = "13"))]
+#[sqlx_macros::test]
+async fn multirange_domain() -> anyhow::Result<()> {
+    use sqlx::{Connection, Row};
+
+    #[derive(sqlx::Type, Debug, PartialEq)]
+    #[sqlx(type_name = "free_slots")]
+    struct FreeSlots(PgMultirange<i32>);
+
+    let mut conn = new::<Postgres>().await?;
+    let mut tx = conn.begin().await?;
+
+    tx.execute("CREATE DOMAIN free_slots AS int4multirange")
+        .await?;
+
+    // Postgres sends a column of a domain type as its base type, but not the elements of an array.
+    let row = sqlx::query("SELECT '{[1,3)}'::free_slots, array['{[1,3)}']::free_slots[]")
+        .fetch_one(&mut *tx)
+        .await?;
+
+    let expected = PgMultirange(vec![PgRange::from(1..3)]);
+
+    assert_eq!(row.try_get::<PgMultirange<i32>, _>(0)?, expected);
+    assert_eq!(row.try_get::<Vec<FreeSlots>, _>(1)?, [FreeSlots(expected)]);
+
+    Ok(())
+}
+
+#[cfg(not(postgres = "13"))]
+test_type!(int8multirange<PgMultirange<i64>>(Postgres,
+    "'{[1,3),[5,8)}'::int8multirange" == PgMultirange(vec![PgRange::from(1_i64..3), PgRange::from(5_i64..8)]),
+));
+
+#[cfg(all(feature = "rust_decimal", not(postgres = "13")))]
+test_type!(nummultirange_decimal<PgMultirange<sqlx::types::Decimal>>(Postgres,
+    "'{(1.3,2.4)}'::nummultirange" == PgMultirange(vec![PgRange::from(
+        (Bound::Excluded(sqlx::types::Decimal::from_str("1.3").unwrap()),
+         Bound::Excluded(sqlx::types::Decimal::from_str("2.4").unwrap())))]),
+));
+
+#[cfg(all(feature = "bigdecimal", not(postgres = "13")))]
+test_type!(nummultirange_bigdecimal<PgMultirange<sqlx::types::BigDecimal>>(Postgres,
+    "'{(1.3,2.4)}'::nummultirange" == PgMultirange(vec![PgRange::from(
+        (Bound::Excluded("1.3".parse::<sqlx::types::BigDecimal>().unwrap()),
+         Bound::Excluded("2.4".parse::<sqlx::types::BigDecimal>().unwrap())))]),
 ));
 
 test_prepared_type!(interval<PgInterval>(

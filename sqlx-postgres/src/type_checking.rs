@@ -106,6 +106,16 @@ impl_type_checking!(
 
         Vec<sqlx::postgres::types::PgRange<i32>> | &[sqlx::postgres::types::PgRange<i32>],
         Vec<sqlx::postgres::types::PgRange<i64>> | &[sqlx::postgres::types::PgRange<i64>],
+
+        // Multiranges
+
+        sqlx::postgres::types::PgMultirange<i32>,
+        sqlx::postgres::types::PgMultirange<i64>,
+
+        // Multirange arrays
+
+        Vec<sqlx::postgres::types::PgMultirange<i32>> | &[sqlx::postgres::types::PgMultirange<i32>],
+        Vec<sqlx::postgres::types::PgMultirange<i64>> | &[sqlx::postgres::types::PgMultirange<i64>],
     },
     ParamChecking::Strong,
     feature-types: info => info.__type_feature_gate(),
@@ -150,6 +160,24 @@ impl_type_checking!(
 
             Vec<sqlx::postgres::types::PgRange<sqlx::types::chrono::DateTime<sqlx::types::chrono::Utc>>> |
                 &[sqlx::postgres::types::PgRange<sqlx::types::chrono::DateTime<_>>],
+
+            // Multirange types
+            sqlx::postgres::types::PgMultirange<sqlx::types::chrono::NaiveDate>,
+
+            sqlx::postgres::types::PgMultirange<sqlx::types::chrono::NaiveDateTime>,
+
+            sqlx::postgres::types::PgMultirange<sqlx::types::chrono::DateTime<sqlx::types::chrono::Utc>> |
+                sqlx::postgres::types::PgMultirange<sqlx::types::chrono::DateTime<_>>,
+
+            // Arrays of multiranges
+            Vec<sqlx::postgres::types::PgMultirange<sqlx::types::chrono::NaiveDate>> |
+                &[sqlx::postgres::types::PgMultirange<sqlx::types::chrono::NaiveDate>],
+
+            Vec<sqlx::postgres::types::PgMultirange<sqlx::types::chrono::NaiveDateTime>> |
+                &[sqlx::postgres::types::PgMultirange<sqlx::types::chrono::NaiveDateTime>],
+
+            Vec<sqlx::postgres::types::PgMultirange<sqlx::types::chrono::DateTime<sqlx::types::chrono::Utc>>> |
+                &[sqlx::postgres::types::PgMultirange<sqlx::types::chrono::DateTime<_>>],
         },
         time: {
             // Scalar types
@@ -188,6 +216,23 @@ impl_type_checking!(
 
             Vec<sqlx::postgres::types::PgRange<sqlx::types::time::OffsetDateTime>> |
                 &[sqlx::postgres::types::PgRange<sqlx::types::time::OffsetDateTime>],
+
+            // Multirange types
+            sqlx::postgres::types::PgMultirange<sqlx::types::time::Date>,
+
+            sqlx::postgres::types::PgMultirange<sqlx::types::time::PrimitiveDateTime>,
+
+            sqlx::postgres::types::PgMultirange<sqlx::types::time::OffsetDateTime>,
+
+            // Arrays of multiranges
+            Vec<sqlx::postgres::types::PgMultirange<sqlx::types::time::Date>> |
+                &[sqlx::postgres::types::PgMultirange<sqlx::types::time::Date>],
+
+            Vec<sqlx::postgres::types::PgMultirange<sqlx::types::time::PrimitiveDateTime>> |
+                &[sqlx::postgres::types::PgMultirange<sqlx::types::time::PrimitiveDateTime>],
+
+            Vec<sqlx::postgres::types::PgMultirange<sqlx::types::time::OffsetDateTime>> |
+                &[sqlx::postgres::types::PgMultirange<sqlx::types::time::OffsetDateTime>],
         },
     },
     numeric-types: {
@@ -200,6 +245,11 @@ impl_type_checking!(
 
             Vec<sqlx::postgres::types::PgRange<sqlx::types::BigDecimal>> |
                 &[sqlx::postgres::types::PgRange<sqlx::types::BigDecimal>],
+
+            sqlx::postgres::types::PgMultirange<sqlx::types::BigDecimal>,
+
+            Vec<sqlx::postgres::types::PgMultirange<sqlx::types::BigDecimal>> |
+                &[sqlx::postgres::types::PgMultirange<sqlx::types::BigDecimal>],
         },
         rust_decimal: {
             sqlx::types::Decimal,
@@ -210,6 +260,11 @@ impl_type_checking!(
 
             Vec<sqlx::postgres::types::PgRange<sqlx::types::Decimal>> |
                 &[sqlx::postgres::types::PgRange<sqlx::types::Decimal>],
+
+            sqlx::postgres::types::PgMultirange<sqlx::types::Decimal>,
+
+            Vec<sqlx::postgres::types::PgMultirange<sqlx::types::Decimal>> |
+                &[sqlx::postgres::types::PgMultirange<sqlx::types::Decimal>],
         },
     },
 );

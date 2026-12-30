@@ -660,3 +660,26 @@ async fn pghstore_tests() -> anyhow::Result<()> {
 
     Ok(())
 }
+
+// Multiranges were added in Postgres 14
+#[cfg(not(postgres = "13"))]
+#[sqlx_macros::test]
+async fn test_multirange() -> anyhow::Result<()> {
+    use sqlx_postgres::types::{PgMultirange, PgRange};
+
+    let mut conn = new::<Postgres>().await?;
+
+    let multirange = PgMultirange(vec![PgRange::from(1..3), PgRange::from(5..8)]);
+
+    let record = sqlx::query!(
+        r#"SELECT $1::int4multirange "multirange!", array[$1]::int4multirange[] "multiranges!""#,
+        multirange
+    )
+    .fetch_one(&mut conn)
+    .await?;
+
+    assert_eq!(record.multirange, multirange);
+    assert_eq!(record.multiranges, [multirange]);
+
+    Ok(())
+}
