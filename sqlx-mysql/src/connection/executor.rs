@@ -226,7 +226,7 @@ impl MySqlConnection {
                 loop {
                     let packet = self.inner.stream.recv_packet().await?;
 
-                    if packet[0] == 0xfe {
+                    if is_result_set_terminator(&packet) {
                         let (rows_affected, last_insert_id, status) = if packet.len() < 9 {
                             // EOF packet
                             let eof = packet.eof(self.inner.stream.capabilities)?;
@@ -465,4 +465,40 @@ async fn recv_result_metadata(
     stream.maybe_recv_eof().await?;
 
     Ok(column_names)
+}
+
+/// Whether a packet received while reading rows ends the result set.
+///
+/// The terminator is an EOF packet, or an OK packet when the server
+/// deprecates EOF; both start with `0xfe`. A text row can also start with
+/// `0xfe`, as the length-encoded integer marker for a first value of at
+/// least 2^24 bytes, but such a row is necessarily at least that large.
+/// Terminator packets are far smaller, so the length tells them apart.
+fn is_result_set_terminator(packet: &[u8]) -> bool {
+    packet.first() == Some(&0xfe) && packet.len() < 0xFF_FF_FF
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_result_set_terminator;
+
+    #[test]
+    fn terminator_packets_are_recognized() {
+        // EOF packet
+        assert!(is_result_set_terminator(&[0xfe, 0, 0, 2, 0]));
+        // OK packet with appended info
+        assert!(is_result_set_terminator(&[0xfe; 16]));
+        // a row whose first value is small
+        assert!(!is_result_set_terminator(&[3, b'a', b'b', b'c']));
+        assert!(!is_result_set_terminator(&[]));
+    }
+
+    #[test]
+    fn large_text_row_is_not_a_terminator() {
+        // first value is 16 MiB, so its length is encoded as 0xfe + u64
+        let mut row = vec![0xfe];
+        row.extend_from_slice(&16_777_216u64.to_le_bytes());
+        row.resize(9 + 16_777_216, b'a');
+        assert!(!is_result_set_terminator(&row));
+    }
 }
