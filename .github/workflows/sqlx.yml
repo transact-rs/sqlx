@@ -10,6 +10,7 @@ on:
 env:
   MYSQL_ISOLATED_TESTS: |
     it_can_handle_split_packets
+    raw_sql_returns_row_with_large_first_value
     rustsec_2024_0363
   PG_ISOLATED_TESTS: |
     test_pg_copy_chunked

@@ -586,6 +586,37 @@ CREATE TEMPORARY TABLE large_table (data LONGBLOB);
     Ok(())
 }
 
+// https://github.com/transact-rs/sqlx/issues/4615
+#[sqlx_macros::test]
+async fn raw_sql_returns_row_with_large_first_value() -> anyhow::Result<()> {
+    // The default `max_allowed_packet` on some servers is only 16 MiB, and this
+    // only takes effect on new connections.
+    new::<MySql>()
+        .await?
+        .execute("SET GLOBAL max_allowed_packet = 67108864")
+        .await?;
+
+    let mut conn = new::<MySql>().await?;
+
+    // A first value of 16 MiB or more makes the text row start with `0xfe`,
+    // like the result-set terminator.
+    let rows = sqlx::raw_sql("SELECT REPEAT('a', 16777216)")
+        .fetch_all(&mut conn)
+        .await?;
+
+    assert_eq!(rows.len(), 1);
+
+    let value: &str = rows[0].try_get(0)?;
+    assert_eq!(value.len(), 16777216);
+    assert!(value.bytes().all(|byte| byte == b'a'));
+
+    // The connection should still be usable afterwards.
+    let rows = sqlx::raw_sql("SELECT 1").fetch_all(&mut conn).await?;
+    assert_eq!(rows.len(), 1);
+
+    Ok(())
+}
+
 #[sqlx_macros::test]
 async fn test_shrink_buffers() -> anyhow::Result<()> {
     // We don't really have a good way to test that `.shrink_buffers()` functions as expected
