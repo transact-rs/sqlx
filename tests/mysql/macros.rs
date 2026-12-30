@@ -586,3 +586,22 @@ async fn test_uuid_is_compatible_mariadb() -> anyhow::Result<()> {
 }
 
 // we don't emit bind parameter type-checks for MySQL so testing the overrides is redundant
+#[cfg(not(any(
+    mariadb = "verylatest",
+    mariadb = "11_8",
+    mariadb = "11_4",
+    mariadb = "10_11",
+    mariadb = "10_6"
+)))]
+#[sqlx_macros::test]
+async fn test_year_inference() -> anyhow::Result<()> {
+    let mut conn = new::<MySql>().await?;
+
+    let year = sqlx::query_scalar!("SELECT CAST('2026' AS YEAR)")
+        .fetch_one(&mut conn)
+        .await?;
+
+    assert_eq!(year, Some(2026));
+
+    Ok(())
+}
