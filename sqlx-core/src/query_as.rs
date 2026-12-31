@@ -352,9 +352,45 @@ where
 /// Execute a single SQL query, with the given arguments as a prepared statement (transparently cached).
 /// Maps rows to Rust types using [`FromRow`].
 ///
+/// This is the same as [`query_as()`], except that the arguments are supplied up-front
+/// as a value implementing [`IntoArguments`] instead of being added one at a time with
+/// [`QueryAs::bind()`]. That makes it useful when the arguments are built separately
+/// from the query, for example by a helper function. The returned [`QueryAs`] is
+/// executed in exactly the same way as one from [`query_as()`], with
+/// [`fetch_one()`][QueryAs::fetch_one], [`fetch_all()`][QueryAs::fetch_all] and so on;
+/// note that it has no `bind()` method, since its arguments are already fixed.
+///
 /// For details about prepared statements and allowed SQL syntax, see [`query()`][crate::query::query].
 ///
 /// For details about type mapping from [`FromRow`], see [`query_as()`].
+///
+/// ### Example
+///
+/// ```rust,no_run
+/// # use sqlx::postgres::{PgArguments, PgConnection};
+/// # use sqlx::{Arguments, Connection};
+/// #
+/// # #[tokio::main]
+/// # async fn main() -> Result<(), sqlx::Error> {
+/// let mut conn = PgConnection::connect("<Database URL>").await?;
+///
+/// let mut arguments = PgArguments::default();
+/// arguments.add(1_i64).map_err(sqlx::Error::Encode)?;
+///
+/// let (id, username): (i64, String) = sqlx::query_as_with(
+///     "SELECT id, username FROM users WHERE id = $1",
+///     arguments,
+/// )
+/// .fetch_one(&mut conn)
+/// .await?;
+///
+/// assert_eq!(id, 1);
+/// assert_eq!(username, "alice");
+/// # Ok(())
+/// # }
+/// ```
+///
+/// [`IntoArguments`]: crate::arguments::IntoArguments
 #[inline]
 pub fn query_as_with<'q, DB, O, A>(sql: impl SqlSafeStr, arguments: A) -> QueryAs<'q, DB, O, A>
 where
