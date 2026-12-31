@@ -39,6 +39,36 @@ as they can often be a whole year or more out-of-date.
 
 ----------------------------------------------------------------
 
+### Why doesn't my connection URL work when my password contains symbols?
+
+Connection URLs are parsed as URLs, so characters that have a special meaning in a URL
+must be percent-encoded when they appear in the username or password. For example, `#`
+starts the fragment part of a URL, so a password of `pass#word` has to be written as
+`pass%23word`:
+
+```
+mysql://user:pass%23word@localhost/database
+```
+
+The same applies to other reserved characters, such as `@` (`%40`), `:` (`%3A`),
+`/` (`%2F`), `?` (`%3F`) and `%` itself (`%25`).
+
+If you'd rather not encode the password by hand, build the options with the
+connect-options builder for your database instead of parsing a URL. The password is
+then passed as a plain string and needs no encoding:
+
+```rust
+use sqlx::mysql::MySqlConnectOptions;
+
+let options = MySqlConnectOptions::new()
+    .host("localhost")
+    .username("user")
+    .password("pass#word")
+    .database("database");
+```
+
+----------------------------------------------------------------
+
 ### Can SQLx Add Support for New Databases?
 
 We are always open to discuss adding support for new databases, but as of writing, have no plans to in the short term.
