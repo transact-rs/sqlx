@@ -116,8 +116,8 @@ async fn skip(mut conn: PoolConnection<MySql>) -> anyhow::Result<()> {
 #[sqlx::test(migrations = false)]
 async fn lock_excludes_other_clients(pool: MySqlPool) -> anyhow::Result<()> {
     use sqlx::migrate::Migrate;
+    use sqlx_core::rt::timeout;
     use std::time::Duration;
-    use tokio::time::timeout;
 
     let mut first = pool.acquire().await?;
     let mut second = pool.acquire().await?;
