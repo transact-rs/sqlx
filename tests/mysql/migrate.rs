@@ -1,5 +1,5 @@
 use sqlx::migrate::Migrator;
-use sqlx::mysql::{MySql, MySqlConnection};
+use sqlx::mysql::{MySql, MySqlConnection, MySqlPool};
 use sqlx::pool::PoolConnection;
 use sqlx::Executor;
 use sqlx::Row;
@@ -112,6 +112,33 @@ async fn skip(mut conn: PoolConnection<MySql>) -> anyhow::Result<()> {
 }
 
 /// Ensure that we have a clean initial state.
+/// A second client must wait for the migration lock until the first one releases it.
+#[sqlx::test(migrations = false)]
+async fn lock_excludes_other_clients(pool: MySqlPool) -> anyhow::Result<()> {
+    use sqlx::migrate::Migrate;
+    use std::time::Duration;
+    use tokio::time::timeout;
+
+    let mut first = pool.acquire().await?;
+    let mut second = pool.acquire().await?;
+
+    first.lock().await?;
+
+    let mut lock = second.lock();
+    assert!(
+        timeout(Duration::from_millis(500), &mut lock)
+            .await
+            .is_err(),
+        "both clients hold the migration lock"
+    );
+
+    first.unlock().await?;
+    timeout(Duration::from_secs(10), lock).await??;
+    second.unlock().await?;
+
+    Ok(())
+}
+
 async fn clean_up(conn: &mut MySqlConnection) -> anyhow::Result<()> {
     conn.execute("DROP TABLE migrations_simple_test").await.ok();
     conn.execute("DROP TABLE migrations_reversible_test")
