@@ -1473,10 +1473,10 @@ async fn issue_3982() -> anyhow::Result<()> {
 /// `Pool::close()` must wait for a connection whose `acquire()` was cancelled in `after_connect`.
 #[sqlx_macros::test]
 async fn issue_4619() -> anyhow::Result<()> {
+    use sqlx_core::rt::timeout;
     use std::sync::mpsc::{channel, Sender};
     use std::time::Duration;
     use tokio::sync::mpsc::unbounded_channel;
-    use tokio::time::timeout;
 
     let (entered, mut entries) = unbounded_channel::<Sender<()>>();
 
