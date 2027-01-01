@@ -81,7 +81,7 @@ form_urlencoded = "1.2.2"
 
 flume = { version = "0.12.0", default-features = false, features = ["async"] }
 
-atoi = "2.0"
+atoi = "3.1.1"
 
 log = "0.4.18"
 tracing = { workspace = true }
