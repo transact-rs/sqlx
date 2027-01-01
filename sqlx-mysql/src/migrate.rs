@@ -162,13 +162,27 @@ CREATE TABLE IF NOT EXISTS {table_name} (
             // https://www.postgresql.org/docs/current/explicit-locking.html#ADVISORY-LOCKS
             // https://www.postgresql.org/docs/current/functions-admin.html#FUNCTIONS-ADVISORY-LOCKS-TABLE
 
-            // language=MySQL
-            let _ = query("SELECT GET_LOCK(?, -1)")
-                .bind(lock_id)
-                .execute(self)
-                .await?;
+            // MariaDB does not take a negative timeout as infinite: it returns `NULL` without the lock.
+            // https://mariadb.com/docs/server/reference/sql-functions/secondary-functions/miscellaneous-functions/get_lock
+            loop {
+                // language=MySQL
+                let acquired: Option<i64> = query_scalar("SELECT GET_LOCK(?, 3600)")
+                    .bind(&lock_id)
+                    .fetch_one(&mut *self)
+                    .await?;
 
-            Ok(())
+                match acquired {
+                    Some(1) => return Ok(()),
+                    // timed out, wait again
+                    Some(_) => (),
+                    None => {
+                        return Err(Error::Protocol(
+                            "GET_LOCK() failed to take the migration lock".into(),
+                        )
+                        .into())
+                    }
+                }
+            }
         })
     }
 
