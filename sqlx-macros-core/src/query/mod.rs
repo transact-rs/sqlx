@@ -221,7 +221,7 @@ where
         .all(|it| it.type_info().is_void())
     {
         let db_path = DB::db_path();
-        let sql = &input.sql;
+        let sql = output::quote_sql(&input);
 
         quote! {
             ::sqlx::__query_with_result::<#db_path, _>(#sql, #query_args)
