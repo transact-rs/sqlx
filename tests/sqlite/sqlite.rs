@@ -1470,6 +1470,57 @@ async fn issue_3982() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `Pool::close()` must wait for a connection whose `acquire()` was cancelled in `after_connect`.
+#[sqlx_macros::test]
+async fn issue_4619() -> anyhow::Result<()> {
+    use std::sync::mpsc::{channel, Sender};
+    use std::time::Duration;
+    use tokio::sync::mpsc::unbounded_channel;
+    use tokio::time::timeout;
+
+    let (entered, mut entries) = unbounded_channel::<Sender<()>>();
+
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .after_connect(move |conn, _| {
+            let entered = entered.clone();
+            Box::pin(async move {
+                let (release, released) = channel::<()>();
+                let mut release = Some(release);
+                // Keeps the worker thread inside SQLite until the test lets it go.
+                conn.lock_handle().await?.set_progress_handler(1, move || {
+                    if let Some(release) = release.take() {
+                        let _ = entered.send(release);
+                        let _ = released.recv_timeout(Duration::from_secs(10));
+                    }
+                    true
+                });
+                sqlx::query("SELECT 1").execute(conn).await?;
+                Ok(())
+            })
+        })
+        .connect_lazy("sqlite::memory:")?;
+
+    let release = tokio::select! {
+        res = pool.acquire() => panic!("acquired {res:?}"),
+        release = entries.recv() => release.unwrap(),
+    };
+
+    let mut close = std::pin::pin!(pool.close());
+    assert!(
+        timeout(Duration::from_millis(200), close.as_mut())
+            .await
+            .is_err(),
+        "pool closed while the worker was still inside SQLite"
+    );
+
+    release.send(())?;
+    timeout(Duration::from_secs(5), close).await?;
+    assert_eq!(pool.size(), 0);
+
+    Ok(())
+}
+
 #[sqlx_macros::test]
 async fn issue_4300() -> anyhow::Result<()> {
     use sqlx::migrate::Migrator;
