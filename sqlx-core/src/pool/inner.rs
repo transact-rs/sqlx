@@ -338,7 +338,7 @@ impl<DB: Database> PoolInner<DB> {
     pub(super) async fn connect(
         self: &Arc<Self>,
         deadline: Instant,
-        guard: DecrementSizeGuard<DB>,
+        mut guard: DecrementSizeGuard<DB>,
     ) -> Result<Floating<DB, Live<DB>>, Error> {
         if self.is_closed() {
             return Err(Error::PoolClosed);
@@ -362,7 +362,10 @@ impl<DB: Database> PoolInner<DB> {
             // if this block does not return, sleep for the backoff timeout and try again
             match crate::rt::timeout(timeout, connect_options.connect()).await {
                 // successfully established connection
-                Ok(Ok(mut raw)) => {
+                Ok(Ok(raw)) => {
+                    // `after_connect` may be cancelled while the connection is busy.
+                    let mut conn = CloseOnDrop(Some((raw, guard)));
+
                     // See comment on `PoolOptions::after_connect`
                     let meta = PoolConnectionMetadata {
                         age: Duration::ZERO,
@@ -370,17 +373,20 @@ impl<DB: Database> PoolInner<DB> {
                     };
 
                     let res = if let Some(callback) = &self.options.after_connect {
-                        callback(&mut raw, meta).await
+                        callback(conn.as_mut(), meta).await
                     } else {
                         Ok(())
                     };
 
+                    let (raw, returned_guard) = conn.into_parts();
+
                     match res {
-                        Ok(()) => return Ok(Floating::new_live(raw, guard)),
+                        Ok(()) => return Ok(Floating::new_live(raw, returned_guard)),
                         Err(error) => {
                             tracing::error!(%error, "error returned from after_connect");
                             // The connection is broken, don't try to close nicely.
                             let _ = raw.close_hard().await;
+                            guard = returned_guard;
 
                             // Fall through to the backoff.
                         }
@@ -590,6 +596,35 @@ fn spawn_maintenance_tasks<DB: Database>(pool: &Arc<PoolInner<DB>>) {
             })
             .await;
     });
+}
+
+/// A new connection which is not yet handed out.
+///
+/// If dropped, the connection is closed in a task which keeps the semaphore permit until then,
+/// like a dropped `PoolConnection`, so that `Pool::close()` waits for it.
+struct CloseOnDrop<DB: Database>(Option<(DB::Connection, DecrementSizeGuard<DB>)>);
+
+impl<DB: Database> CloseOnDrop<DB> {
+    fn as_mut(&mut self) -> &mut DB::Connection {
+        &mut self.0.as_mut().expect("BUG: connection taken").0
+    }
+
+    fn into_parts(mut self) -> (DB::Connection, DecrementSizeGuard<DB>) {
+        self.0.take().expect("BUG: connection taken")
+    }
+}
+
+impl<DB: Database> Drop for CloseOnDrop<DB> {
+    fn drop(&mut self) {
+        if let Some((raw, guard)) = self.0.take() {
+            crate::rt::spawn(async move {
+                if let Err(error) = raw.close().await {
+                    tracing::debug!(%error, "error occurred while closing a cancelled connection");
+                }
+                drop(guard);
+            });
+        }
+    }
 }
 
 /// RAII guard returned by `Pool::try_increment_size()` and others.
