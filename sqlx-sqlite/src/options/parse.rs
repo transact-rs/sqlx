@@ -120,21 +120,33 @@ impl SqliteConnectOptions {
     }
 
     pub(crate) fn build_url(&self) -> Url {
+        // WHATWG path-percent-encode set plus `%` (to avoid double-decoding in `from_db_and_params`)
+        // and authority / forbidden host code points (the leading filename segment sits in the
+        // `sqlite://` opaque-host position).
         // https://url.spec.whatwg.org/#path-percent-encode-set
-        static PATH_ENCODE_SET: AsciiSet = percent_encoding::CONTROLS
+        // https://url.spec.whatwg.org/#forbidden-host-code-point
+        static FILENAME_ENCODE_SET: AsciiSet = percent_encoding::CONTROLS
             .add(b' ')
             .add(b'"')
             .add(b'#')
+            .add(b'%')
+            .add(b':')
             .add(b'<')
             .add(b'>')
             .add(b'?')
+            .add(b'@')
+            .add(b'[')
+            .add(b'\\')
+            .add(b']')
+            .add(b'^')
             .add(b'`')
             .add(b'{')
+            .add(b'|')
             .add(b'}');
 
         let filename_encoded = percent_encode(
             self.filename.as_os_str().as_encoded_bytes(),
-            &PATH_ENCODE_SET,
+            &FILENAME_ENCODE_SET,
         );
 
         let mut url = Url::parse(&format!("sqlite://{filename_encoded}"))
@@ -231,5 +243,128 @@ fn it_returns_the_parsed_url() -> Result<(), Error> {
     let expected_url = Url::parse(url).unwrap();
     assert_eq!(options.build_url(), expected_url);
 
+    Ok(())
+}
+
+#[test]
+fn test_build_url_round_trips_special_filenames() -> Result<(), Error> {
+    use sqlx_core::connection::ConnectOptions;
+
+    let filenames = [
+        r"C:\app\database.sqlite",
+        "C:/app/database.sqlite",
+        r"storage\app\database.sqlite",
+        r"\\server\share\database.sqlite",
+        "a|b.db",
+        "[1].db",
+        "a%41.db",
+        "a@b.db",
+        "foo@",
+        "a^b.db",
+        "foo:0080/bar.db",
+        "C:/app/Database.sqlite",
+        "MyDB.sqlite",
+        "sqlite:foo.db",
+        "sqlite://foo.db",
+        "/tmp/test.db",
+        "dir/café 100%/데이터.db",
+    ];
+
+    let mut failures = Vec::new();
+    for name in filenames {
+        let options = SqliteConnectOptions::new().filename(name);
+        let result =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| options.to_url_lossy()));
+        match result {
+            Ok(url) => match SqliteConnectOptions::from_url(&url) {
+                Ok(parsed) => {
+                    if parsed.filename.as_ref() != Path::new(name) {
+                        failures.push(format!(
+                            "{name:?}: url={url} round-tripped to {:?}",
+                            parsed.filename
+                        ));
+                    }
+                }
+                Err(err) => failures.push(format!("{name:?}: from_url({url}) failed: {err}")),
+            },
+            Err(payload) => {
+                let msg = payload
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| payload.downcast_ref::<&str>().copied())
+                    .unwrap_or("panic");
+                failures.push(format!("{name:?}: panicked: {msg}"));
+            }
+        }
+    }
+
+    assert!(failures.is_empty(), "failures:\n{}", failures.join("\n"));
+    Ok(())
+}
+
+#[test]
+fn test_build_url_round_trips_in_memory() -> Result<(), Error> {
+    use sqlx_core::connection::ConnectOptions;
+
+    let default_opts = SqliteConnectOptions::new();
+    let default_url = default_opts.to_url_lossy();
+    let default_parsed = SqliteConnectOptions::from_url(&default_url)?;
+    assert_eq!(default_parsed.filename, default_opts.filename);
+    assert_eq!(default_parsed.in_memory, default_opts.in_memory);
+    assert_eq!(default_parsed.shared_cache, default_opts.shared_cache);
+
+    let mem_opts = SqliteConnectOptions::from_str("sqlite::memory:")?;
+    let mem_url = mem_opts.to_url_lossy();
+    let mem_parsed = SqliteConnectOptions::from_url(&mem_url)?;
+    assert_eq!(mem_parsed.filename, mem_opts.filename);
+    assert_eq!(mem_parsed.in_memory, mem_opts.in_memory);
+    assert_eq!(mem_parsed.shared_cache, mem_opts.shared_cache);
+
+    Ok(())
+}
+
+#[test]
+fn test_build_url_round_trips_printable_ascii() -> Result<(), Error> {
+    use sqlx_core::connection::ConnectOptions;
+
+    let mut failures = Vec::new();
+    for byte in 0x20u8..=0x7Eu8 {
+        if matches!(byte, b'/' | b'.') {
+            continue;
+        }
+        let ch = byte as char;
+        for name in [
+            format!("{ch}"),
+            format!("a{ch}b.db"),
+            format!("dir/a{ch}b.db"),
+        ] {
+            let options = SqliteConnectOptions::new().filename(&name);
+            let result =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| options.to_url_lossy()));
+            match result {
+                Ok(url) => match SqliteConnectOptions::from_url(&url) {
+                    Ok(parsed) => {
+                        if parsed.filename.as_ref() != Path::new(&name) {
+                            failures.push(format!(
+                                "{name:?}: url={url} round-tripped to {:?}",
+                                parsed.filename
+                            ));
+                        }
+                    }
+                    Err(err) => failures.push(format!("{name:?}: from_url({url}) failed: {err}")),
+                },
+                Err(payload) => {
+                    let msg = payload
+                        .downcast_ref::<String>()
+                        .map(String::as_str)
+                        .or_else(|| payload.downcast_ref::<&str>().copied())
+                        .unwrap_or("panic");
+                    failures.push(format!("{name:?}: panicked: {msg}"));
+                }
+            }
+        }
+    }
+
+    assert!(failures.is_empty(), "failures:\n{}", failures.join("\n"));
     Ok(())
 }
