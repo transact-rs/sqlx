@@ -9,6 +9,7 @@ use crate::database::DatabaseExt;
 
 use crate::query::{QueryMacroInput, Warnings};
 use sqlx_core::config::Config;
+use sqlx_core::database::Database;
 use sqlx_core::type_checking;
 use sqlx_core::type_checking::TypeChecking;
 use sqlx_core::type_info::TypeInfo;
@@ -81,17 +82,17 @@ impl Display for DisplayColumn<'_> {
 }
 
 pub fn columns_to_rust<DB: DatabaseExt>(
-    describe: &Describe<DB>,
+    describe: &Describe<DB::Database>,
     config: &Config,
     warnings: &mut Warnings,
 ) -> crate::Result<Vec<RustColumn>> {
     (0..describe.columns().len())
-        .map(|i| column_to_rust(describe, config, warnings, i))
+        .map(|i| column_to_rust::<DB>(describe, config, warnings, i))
         .collect::<crate::Result<Vec<_>>>()
 }
 
 fn column_to_rust<DB: DatabaseExt>(
-    describe: &Describe<DB>,
+    describe: &Describe<DB::Database>,
     config: &Config,
     warnings: &mut Warnings,
     i: usize,
@@ -203,7 +204,7 @@ pub fn quote_query_scalar<DB: DatabaseExt>(
     config: &Config,
     warnings: &mut Warnings,
     bind_args: &Ident,
-    describe: &Describe<DB>,
+    describe: &Describe<DB::Database>,
 ) -> crate::Result<TokenStream> {
     let columns = describe.columns();
 
@@ -216,7 +217,7 @@ pub fn quote_query_scalar<DB: DatabaseExt>(
     }
 
     // attempt to parse a column override, otherwise fall back to the inferred type of the column
-    let ty = if let Ok(rust_col) = column_to_rust(describe, config, warnings, 0) {
+    let ty = if let Ok(rust_col) = column_to_rust::<DB>(describe, config, warnings, 0) {
         rust_col.type_.to_token_stream()
     } else if input.checked {
         let ty = get_column_type::<DB>(config, warnings, 0, &columns[0]);
@@ -229,11 +230,11 @@ pub fn quote_query_scalar<DB: DatabaseExt>(
         quote! { _ }
     };
 
-    let db = DB::db_path();
+    let db_path = DB::db_path();
     let query = quote_sql(input);
 
     Ok(quote! {
-        ::sqlx::__query_scalar_with_result::<#db, #ty, _>(#query, #bind_args)
+        ::sqlx::__query_scalar_with_result::<#db_path, #ty, _>(#query, #bind_args)
     })
 }
 
@@ -251,7 +252,7 @@ fn get_column_type<DB: DatabaseExt>(
     config: &Config,
     warnings: &mut Warnings,
     i: usize,
-    column: &DB::Column,
+    column: &<DB::Database as Database>::Column,
 ) -> TokenStream {
     if let ColumnOrigin::Table(origin) = column.origin() {
         if let Some(column_override) = config.macros.column_override(&origin.table, &origin.name) {
@@ -265,7 +266,7 @@ fn get_column_type<DB: DatabaseExt>(
         return type_override.parse().unwrap();
     }
 
-    let err = match <DB as TypeChecking>::return_type_for_id(
+    let err = match <DB::Database as TypeChecking>::return_type_for_id(
         type_info,
         &config.macros.preferred_crates,
     ) {
@@ -275,7 +276,8 @@ fn get_column_type<DB: DatabaseExt>(
 
     let message = match err {
         type_checking::Error::NoMappingFound => {
-            if let Some(feature_gate) = <DB as TypeChecking>::get_feature_gate(type_info) {
+            if let Some(feature_gate) = <DB::Database as TypeChecking>::get_feature_gate(type_info)
+            {
                 format!(
                     "SQLx feature `{feat}` required for type {ty} of {col}",
                     ty = &type_info,

@@ -29,6 +29,7 @@ migrate = ["sqlx-core/migrate"]
 sqlx-toml = ["sqlx-core/sqlx-toml", "sqlx-sqlite?/sqlx-toml"]
 
 # database
+any = []
 mysql = ["sqlx-mysql"]
 mysql-rsa = ["mysql", "sqlx-mysql/rsa"]
 postgres = ["sqlx-postgres"]

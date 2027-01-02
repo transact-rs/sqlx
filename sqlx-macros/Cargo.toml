@@ -40,6 +40,7 @@ migrate = ["sqlx-macros-core/migrate"]
 sqlx-toml = ["sqlx-macros-core/sqlx-toml"]
 
 # database
+any = ["sqlx-macros-core/any"]
 mysql = ["sqlx-macros-core/mysql"]
 mysql-rsa = ["sqlx-macros-core/mysql-rsa"]
 postgres = ["sqlx-macros-core/postgres"]

@@ -4,6 +4,7 @@ use either::Either;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
 use sqlx_core::config::Config;
+use sqlx_core::database::Database;
 use sqlx_core::describe::Describe;
 use sqlx_core::type_checking;
 use sqlx_core::type_info::TypeInfo;
@@ -16,7 +17,7 @@ pub fn quote_args<DB: DatabaseExt>(
     input: &QueryMacroInput,
     config: &Config,
     warnings: &mut Warnings,
-    info: &Describe<DB>,
+    info: &Describe<DB::Database>,
 ) -> crate::Result<TokenStream> {
     let db_path = DB::db_path();
 
@@ -105,17 +106,23 @@ pub fn quote_args<DB: DatabaseExt>(
     })
 }
 
-fn get_param_type<DB: DatabaseExt>(
-    param_ty: &DB::TypeInfo,
+fn get_param_type<DB>(
+    param_ty: &<DB::Database as Database>::TypeInfo,
     config: &Config,
     warnings: &mut Warnings,
     i: usize,
-) -> crate::Result<TokenStream> {
+) -> crate::Result<TokenStream>
+where
+    DB: DatabaseExt,
+{
     if let Some(type_override) = config.macros.type_override(param_ty.name()) {
         return Ok(type_override.parse()?);
     }
 
-    let err = match DB::param_type_for_id(param_ty, &config.macros.preferred_crates) {
+    let err = match <DB::Database as type_checking::TypeChecking>::param_type_for_id(
+        param_ty,
+        &config.macros.preferred_crates,
+    ) {
         Ok(t) => return Ok(t.parse()?),
         Err(e) => e,
     };
@@ -124,7 +131,9 @@ fn get_param_type<DB: DatabaseExt>(
 
     let message = match err {
         type_checking::Error::NoMappingFound => {
-            if let Some(feature_gate) = DB::get_feature_gate(param_ty) {
+            if let Some(feature_gate) =
+                <DB::Database as type_checking::TypeChecking>::get_feature_gate(param_ty)
+            {
                 format!(
                     "optional sqlx feature `{feature_gate}` required for type {param_ty} of param #{param_num}",
                 )

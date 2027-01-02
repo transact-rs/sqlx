@@ -26,21 +26,21 @@ mod output;
 
 #[derive(Copy, Clone)]
 pub struct QueryDriver {
-    db_name: &'static str,
-    url_schemes: &'static [&'static str],
+    db_name: fn() -> &'static str,
     expand:
         fn(&Config, QueryMacroInput, QueryDataSource, Option<&Path>) -> crate::Result<TokenStream>,
+    matches: fn(&str) -> bool,
 }
 
 impl QueryDriver {
     pub const fn new<DB: DatabaseExt>() -> Self
     where
-        Describe<DB>: serde::Serialize + serde::de::DeserializeOwned,
+        Describe<DB::Database>: serde::Serialize + serde::de::DeserializeOwned,
     {
         QueryDriver {
-            db_name: DB::NAME,
-            url_schemes: DB::URL_SCHEMES,
+            db_name: DB::name,
             expand: expand_with::<DB>,
+            matches: DB::matches,
         }
     }
 }
@@ -65,8 +65,8 @@ impl<'a> QueryDataSource<'a> {
             Self::Live {
                 database_url_parsed,
                 ..
-            } => driver.url_schemes.contains(&database_url_parsed.scheme()),
-            Self::Cached(dyn_data) => dyn_data.db_name == driver.db_name,
+            } => (driver.matches)(database_url_parsed.scheme()),
+            Self::Cached(dyn_data) => dyn_data.db_name == (driver.db_name)(),
         }
     }
 }
@@ -148,14 +148,15 @@ pub fn expand_input<'a>(
     }
 }
 
-fn expand_with<DB: DatabaseExt>(
+fn expand_with<DB>(
     config: &Config,
     input: QueryMacroInput,
     data_source: QueryDataSource,
     offline_dir: Option<&Path>,
 ) -> crate::Result<TokenStream>
 where
-    Describe<DB>: DescribeExt,
+    Describe<DB::Database>: DescribeExt,
+    DB: DatabaseExt,
 {
     let (query_data, save_dir): (QueryData<DB>, Option<&Path>) = match data_source {
         // If the build is offline, the cache is our input so it's pointless to also write data for it.
@@ -166,7 +167,7 @@ where
         }
     };
 
-    expand_with_data(config, input, query_data, save_dir)
+    expand_with_data::<DB>(config, input, query_data, save_dir)
 }
 
 // marker trait for `Describe` that lets us conditionally require it to be `Serialize + Deserialize`
@@ -190,7 +191,7 @@ fn expand_with_data<DB: DatabaseExt>(
     save_dir: Option<&Path>,
 ) -> crate::Result<TokenStream>
 where
-    Describe<DB>: DescribeExt,
+    Describe<DB::Database>: DescribeExt,
 {
     // validate at the minimum that our args match the query's input parameters
     let num_parameters = match data.describe.parameters() {
@@ -210,7 +211,7 @@ where
 
     let mut warnings = Warnings::default();
 
-    let args_tokens = args::quote_args(&input, config, &mut warnings, &data.describe)?;
+    let args_tokens = args::quote_args::<DB>(&input, config, &mut warnings, &data.describe)?;
 
     let query_args = format_ident!("query_args");
 

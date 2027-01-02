@@ -13,23 +13,28 @@ use std::sync::{LazyLock, Mutex};
 #[cfg(any(feature = "postgres", feature = "mysql", feature = "_sqlite"))]
 mod impls;
 
-pub trait DatabaseExt: Database + TypeChecking {
-    const DATABASE_PATH: &'static str;
-    const ROW_PATH: &'static str;
+#[cfg(feature = "any")]
+mod any;
 
-    fn db_path() -> syn::Path {
-        syn::parse_str(Self::DATABASE_PATH).unwrap()
-    }
+#[cfg(feature = "any")]
+pub(crate) use any::Any;
 
-    fn row_path() -> syn::Path {
-        syn::parse_str(Self::ROW_PATH).unwrap()
-    }
+pub trait DatabaseExt {
+    type Database: Database + TypeChecking;
+
+    fn db_path() -> syn::Path;
 
     fn describe_blocking(
         query: &str,
         database_url: &str,
         driver_config: &config::drivers::Config,
-    ) -> sqlx_core::Result<Describe<Self>>;
+    ) -> sqlx_core::Result<Describe<Self::Database>>;
+
+    fn name() -> &'static str;
+
+    fn matches(scheme: &str) -> bool {
+        <Self::Database as Database>::URL_SCHEMES.contains(&scheme)
+    }
 
     /// Prepare a freshly-opened connection used by the query macros for `describe`.
     ///
@@ -39,14 +44,18 @@ pub trait DatabaseExt: Database + TypeChecking {
     /// doesn't apply -- e.g. CockroachDB, which rejected the previous implementation
     /// (see launchbadge/sqlx#4274).
     #[allow(async_fn_in_trait)]
-    async fn prepare_describe_connection(_conn: &mut Self::Connection) -> sqlx_core::Result<()> {
+    async fn prepare_describe_connection(
+        _conn: &mut <Self::Database as Database>::Connection,
+    ) -> sqlx_core::Result<()> {
         Ok(())
     }
+
+    fn row_path() -> syn::Path;
 }
 
 #[allow(dead_code)]
 pub struct CachingDescribeBlocking<DB: DatabaseExt> {
-    connections: LazyLock<Mutex<HashMap<String, DB::Connection>>>,
+    connections: LazyLock<Mutex<HashMap<String, <DB::Database as Database>::Connection>>>,
 }
 
 #[allow(dead_code)]
@@ -63,9 +72,10 @@ impl<DB: DatabaseExt> CachingDescribeBlocking<DB> {
         query: &str,
         database_url: &str,
         _driver_config: &config::drivers::Config,
-    ) -> sqlx_core::Result<Describe<DB>>
+    ) -> sqlx_core::Result<Describe<DB::Database>>
     where
-        for<'a> &'a mut DB::Connection: Executor<'a, Database = DB>,
+        for<'a> &'a mut <DB::Database as Database>::Connection:
+            Executor<'a, Database = DB::Database>,
     {
         let mut cache = self
             .connections
@@ -76,7 +86,9 @@ impl<DB: DatabaseExt> CachingDescribeBlocking<DB> {
             let conn = match cache.entry(database_url.to_string()) {
                 hash_map::Entry::Occupied(hit) => hit.into_mut(),
                 hash_map::Entry::Vacant(miss) => {
-                    let conn = miss.insert(DB::Connection::connect(database_url).await?);
+                    let conn = miss.insert(
+                        <DB::Database as Database>::Connection::connect(database_url).await?,
+                    );
                     DB::prepare_describe_connection(conn).await?;
                     conn
                 }

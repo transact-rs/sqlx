@@ -49,6 +49,12 @@ pub mod migrate;
 
 #[cfg(feature = "macros")]
 pub const FOSS_DRIVERS: &[QueryDriver] = &[
+    #[cfg(all(feature = "any", feature = "mysql"))]
+    QueryDriver::new::<database::Any<sqlx_mysql::MySql>>(),
+    #[cfg(all(feature = "any", feature = "postgres"))]
+    QueryDriver::new::<database::Any<sqlx_postgres::Postgres>>(),
+    #[cfg(all(feature = "any", feature = "_sqlite"))]
+    QueryDriver::new::<database::Any<sqlx_sqlite::Sqlite>>(),
     #[cfg(feature = "mysql")]
     QueryDriver::new::<sqlx_mysql::MySql>(),
     #[cfg(feature = "postgres")]
