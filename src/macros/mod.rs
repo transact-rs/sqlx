@@ -348,6 +348,11 @@
 ///
 /// See [the README for `sqlx-cli`](https://crates.io/crates/sqlx-cli) for more information.
 ///
+/// ## Using `AnyPool`
+/// To use compile-time macros with `AnyPool`, prefix the `DATABASE_URL` with
+/// `any+` (e.g. `any+sqlite://path/to/sqlite.db` for SQLite). The inferred
+/// types will match those of the given database driver.
+///
 /// ## See Also
 /// * [`query_as!`][`crate::query_as!`] if you want to use a struct you can name,
 /// * [`query_file!`][`crate::query_file!`] if you want to define the SQL query out-of-line,

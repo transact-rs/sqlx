@@ -6,8 +6,16 @@ macro_rules! impl_database_ext {
         $(prepare-connection: $prepare:path,)?
     ) => {
         impl $crate::database::DatabaseExt for $database {
-            const DATABASE_PATH: &'static str = stringify!($database);
-            const ROW_PATH: &'static str = stringify!($row);
+            type Database = $database;
+            fn db_path() -> syn::Path {
+                syn::parse_quote!($database)
+            }
+            fn name() -> &'static str {
+                <Self::Database as sqlx_core::database::Database>::NAME
+            }
+            fn row_path() -> syn::Path {
+                syn::parse_quote!($row)
+            }
             impl_describe_blocking!($database, $($describe)?);
             impl_prepare_describe_connection!($database, $($prepare)?);
         }
@@ -24,7 +32,9 @@ macro_rules! impl_describe_blocking {
             use $crate::database::CachingDescribeBlocking;
 
             // This can't be a provided method because the `static` can't reference `Self`.
-            static CACHE: CachingDescribeBlocking<$database> = CachingDescribeBlocking::new();
+            static CACHE: CachingDescribeBlocking<
+                <$database as $crate::database::DatabaseExt>::Database,
+            > = CachingDescribeBlocking::new();
 
             CACHE.describe(query, database_url, driver_config)
         }

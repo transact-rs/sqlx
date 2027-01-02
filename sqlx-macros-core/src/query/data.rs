@@ -7,7 +7,6 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use serde::{Serialize, Serializer};
 
-use sqlx_core::database::Database;
 use sqlx_core::describe::Describe;
 use sqlx_core::HashMap;
 
@@ -15,18 +14,18 @@ use crate::database::DatabaseExt;
 use crate::query::cache::MtimeCache;
 
 #[derive(serde::Serialize)]
-#[serde(bound(serialize = "Describe<DB>: serde::Serialize"))]
+#[serde(bound(serialize = "Describe<DB::Database>: serde::Serialize"))]
 #[derive(Debug)]
-pub struct QueryData<DB: Database> {
+pub struct QueryData<DB: DatabaseExt> {
     db_name: SerializeDbName<DB>,
     #[allow(dead_code)]
     pub(super) query: String,
-    pub(super) describe: Describe<DB>,
+    pub(super) describe: Describe<DB::Database>,
     pub(super) hash: String,
 }
 
-impl<DB: Database> QueryData<DB> {
-    pub fn from_describe(query: &str, describe: Describe<DB>) -> Self {
+impl<DB: DatabaseExt> QueryData<DB> {
+    pub fn from_describe(query: &str, describe: Describe<DB::Database>) -> Self {
         QueryData {
             db_name: SerializeDbName::default(),
             query: query.into(),
@@ -44,24 +43,24 @@ impl<DB> Default for SerializeDbName<DB> {
     }
 }
 
-impl<DB: Database> Debug for SerializeDbName<DB> {
+impl<DB: DatabaseExt> Debug for SerializeDbName<DB> {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("SerializeDbName").field(&DB::NAME).finish()
+        f.debug_tuple("SerializeDbName").field(&DB::name()).finish()
     }
 }
 
-impl<DB: Database> Display for SerializeDbName<DB> {
+impl<DB: DatabaseExt> Display for SerializeDbName<DB> {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        f.pad(DB::NAME)
+        f.pad(DB::name())
     }
 }
 
-impl<DB: Database> Serialize for SerializeDbName<DB> {
+impl<DB: DatabaseExt> Serialize for SerializeDbName<DB> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        serializer.serialize_str(DB::NAME)
+        serializer.serialize_str(DB::name())
     }
 }
 
@@ -112,14 +111,14 @@ impl DynQueryData {
 
 impl<DB: DatabaseExt> QueryData<DB>
 where
-    Describe<DB>: serde::Serialize + serde::de::DeserializeOwned,
+    Describe<DB::Database>: serde::Serialize + serde::de::DeserializeOwned,
 {
     pub fn from_dyn_data(dyn_data: DynQueryData) -> crate::Result<Self> {
         assert!(!dyn_data.db_name.is_empty());
         assert!(!dyn_data.hash.is_empty());
 
-        if DB::NAME == dyn_data.db_name {
-            let describe: Describe<DB> = serde_json::from_value(dyn_data.describe)?;
+        if DB::name() == dyn_data.db_name {
+            let describe: Describe<DB::Database> = serde_json::from_value(dyn_data.describe)?;
             Ok(QueryData {
                 db_name: SerializeDbName::default(),
                 query: dyn_data.query,
@@ -129,7 +128,7 @@ where
         } else {
             Err(format!(
                 "expected query data for {}, got data for {}",
-                DB::NAME,
+                DB::name(),
                 dyn_data.db_name
             )
             .into())
